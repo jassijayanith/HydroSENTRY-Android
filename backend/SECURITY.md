@@ -38,3 +38,49 @@ GitHub Actions runs the backend test suite when backend files change on the prod
 ## Current scope and remaining work
 
 This change adds persistent administrator login throttling and tests for report validation, idempotent retries, authentication, and protected admin routes. It does not yet constitute a production security certification. HTTPS deployment, CORS review for the actual production domain, database backup/restore drills, upload-serving policy, and offline queue recovery testing remain release gates.
+
+
+## SQLite backup, verification, and restore
+
+Run these commands from the `backend` directory. The utility uses SQLite's online backup API so the snapshot is transactionally consistent; it then runs `PRAGMA integrity_check` against the backup. It refuses to overwrite an existing backup file.
+
+Create a timestamped backup:
+
+```powershell
+python .\db_maintenance.py backup
+```
+
+Choose an explicit backup path:
+
+```powershell
+python .\db_maintenance.py backup --output .\backups\before-maintenance.db
+```
+
+Verify a backup before relying on it:
+
+```powershell
+python .\db_maintenance.py verify --input .\backups\before-maintenance.db
+```
+
+Restore a verified backup:
+
+```powershell
+# Stop the HYDROSENTRY API process first.
+python .\db_maintenance.py restore --input .\backups\before-maintenance.db
+```
+
+When restoring over an existing database, the utility first creates a separately named `*.pre-restore-*.db` backup of the current database. It verifies the incoming backup and staged restore before replacing the destination. Keep the API stopped during restore; do not copy or replace the live database while the application is writing to it.
+
+Backups contain personal and operational report data. Store them outside the Git repository in access-controlled storage, encrypt them at rest and in transit, restrict access, and define a retention policy. A local backup on the same disk is not disaster recovery; maintain a protected off-device/off-site copy. Periodically perform a restore drill into a separate test location. Never commit database backups, SQLite sidecar files, or uploaded report photos.
+
+## Migration and restore test coverage
+
+The automated tests verify that:
+- repeated database initialization is safe and preserves existing report rows;
+- a legacy schema receives the currently defined additive columns without losing report or notification records;
+- a backup can be created and passes SQLite integrity checking;
+- existing backup files are not overwritten;
+- restore preserves the pre-restore database and installs the verified backup;
+- a corrupt backup is rejected without changing the destination database.
+
+These are automated temporary-database tests, not a substitute for a deployment-specific restore drill and confirmation that uploaded photos referenced by report records are also backed up.
