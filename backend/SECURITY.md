@@ -84,3 +84,30 @@ The automated tests verify that:
 - a corrupt backup is rejected without changing the destination database.
 
 These are automated temporary-database tests, not a substitute for a deployment-specific restore drill and confirmation that uploaded photos referenced by report records are also backed up.
+
+
+## Paired database and report-photo recovery
+
+HYDROSENTRY stores report records in SQLite and uploaded evidence separately under `backend/uploads/`. A database-only backup is therefore not a complete report recovery point. Use the paired backup bundle when both records and photos must be recoverable.
+
+**Stop the HYDROSENTRY API before creating a paired bundle.** This prevents new reports or photo uploads from changing the two data stores during the snapshot.
+
+From the `backend` directory:
+
+```powershell
+# 1. Stop the API process first (Ctrl+C in its terminal).
+# 2. Create one archive containing the SQLite snapshot and uploaded photos.
+python .\db_maintenance.py backup-bundle
+
+# 3. Verify the archive, SQLite integrity and every photo checksum.
+python .\db_maintenance.py verify-bundle --input .\backups\hydrosentry-full-YYYYMMDDTHHMMSSZ.zip
+
+# 4. Restore into a disposable test location for a recovery drill.
+python .\db_maintenance.py restore-bundle --input .\backups\hydrosentry-full-YYYYMMDDTHHMMSSZ.zip --db .\restore-drill\restored.db --uploads .\restore-drill\uploads
+```
+
+The restore operation verifies the entire bundle before writing. It preserves an existing destination database as a separate pre-restore backup, adds missing photos, leaves identical existing photos untouched, and aborts on same-name/different-content photo conflicts. It does not delete extra files already in the destination uploads directory. Keep the API stopped during the restore.
+
+For a real deployment, restore the database and uploads to their actual configured paths only after testing the bundle in a separate location. After restore, start the API and confirm that report references and photo URLs resolve. Keep encrypted off-device copies and restrict access because the archive may contain personal information and location evidence.
+
+The automated recovery drill tests create a disposable database and photo directory, create a paired bundle, verify checksums, restore into a different temporary location, and compare restored content. They also test tampered-photo rejection and collision handling. This is automated validation; production still requires a periodic operator-run restore drill and a retention/off-site storage policy.
