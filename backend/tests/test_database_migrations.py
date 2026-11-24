@@ -1,6 +1,23 @@
 import sqlite3
 
+import pytest
+from fastapi.testclient import TestClient
+
 import main
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATABASE", tmp_path / "migration-test.db")
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    monkeypatch.setattr(main, "UPLOAD_DIR", uploads)
+    monkeypatch.setenv("FLOODLENS_ADMIN_USERNAME", "migration-admin")
+    monkeypatch.setenv("FLOODLENS_ADMIN_PASSWORD", "migration-test-password")
+    monkeypatch.setenv("FLOODLENS_SECRET_KEY", "migration-test-secret-key")
+    main.initialize_database()
+    with TestClient(main.app) as test_client:
+        yield test_client
 
 
 def test_initialize_database_is_idempotent_and_preserves_reports(client):
