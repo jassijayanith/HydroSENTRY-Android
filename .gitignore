@@ -22,3 +22,6 @@ ios/
 **/*.sqlite.*
 **/uploads/*
 !**/uploads/.gitkeep
+
+# Local SQLite maintenance backups
+/backend/backups/
