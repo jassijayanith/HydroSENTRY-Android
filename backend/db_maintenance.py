@@ -50,8 +50,9 @@ def verify_database(database_path: str | Path) -> Path:
 
 
 def _write_online_backup(source_path: Path, temporary_path: Path) -> None:
-    source_uri = source_path.resolve().as_uri() + "?mode=ro"
-    with sqlite3.connect(source_uri, uri=True, timeout=20) as source:
+    # Use a normal connection so SQLite can manage WAL shared-memory files
+    # when the live database is using WAL mode. The backup API only reads source data.
+    with sqlite3.connect(source_path, timeout=20) as source:
         with sqlite3.connect(temporary_path, timeout=20) as destination:
             source.backup(destination)
 
