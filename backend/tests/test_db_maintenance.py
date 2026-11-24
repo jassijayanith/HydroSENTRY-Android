@@ -78,3 +78,83 @@ def test_backup_rejects_missing_source_and_same_source_destination(tmp_path):
         backup_database(missing, tmp_path / "backup.db")
     with pytest.raises(ValueError):
         backup_database(source, source)
+
+
+from db_maintenance import backup_bundle, restore_bundle, verify_bundle
+
+
+def test_backup_bundle_restores_database_and_report_photos(tmp_path):
+    live_db = tmp_path / "live" / "hydrosentry.db"
+    live_db.parent.mkdir()
+    uploads = tmp_path / "live" / "uploads"
+    uploads.mkdir()
+    create_database(live_db, "report row in backup")
+    (uploads / "report-photo.jpg").write_bytes(b"fake-jpeg-bytes")
+    nested = uploads / "nested"
+    nested.mkdir()
+    (nested / "evidence.png").write_bytes(b"fake-png-bytes")
+
+    bundle = tmp_path / "protected" / "hydrosentry-full.zip"
+    backup_bundle(live_db, uploads, bundle)
+    result = verify_bundle(bundle)
+    assert result == {"database": "verified", "photos": 2, "integrity": "ok"}
+
+    # Restore into a separate disposable target, never the source database.
+    restored_db = tmp_path / "drill" / "restored.db"
+    restored_uploads = tmp_path / "drill" / "uploads"
+    restored_uploads.mkdir(parents=True)
+    (restored_uploads / "existing.txt").write_text("keep this file", encoding="utf-8")
+
+    restored = restore_bundle(bundle, restored_db, restored_uploads)
+
+    assert restored["photos_restored"] == 2
+    assert restored["photos_added"] == 2
+    assert read_value(restored_db) == "report row in backup"
+    assert (restored_uploads / "report-photo.jpg").read_bytes() == b"fake-jpeg-bytes"
+    assert (restored_uploads / "nested" / "evidence.png").read_bytes() == b"fake-png-bytes"
+    assert (restored_uploads / "existing.txt").read_text(encoding="utf-8") == "keep this file"
+    assert verify_database(restored_db) == restored_db.resolve()
+
+
+def test_bundle_restore_detects_photo_conflict_without_changing_database(tmp_path):
+    live_db = tmp_path / "source.db"
+    uploads = tmp_path / "source-uploads"
+    uploads.mkdir()
+    create_database(live_db, "backup version")
+    (uploads / "photo.jpg").write_bytes(b"backup photo")
+    bundle = tmp_path / "backup.zip"
+    backup_bundle(live_db, uploads, bundle)
+
+    target_db = tmp_path / "target.db"
+    create_database(target_db, "current version")
+    target_uploads = tmp_path / "target-uploads"
+    target_uploads.mkdir()
+    (target_uploads / "photo.jpg").write_bytes(b"different existing photo")
+
+    with pytest.raises(FileExistsError):
+        restore_bundle(bundle, target_db, target_uploads)
+
+    assert read_value(target_db) == "current version"
+    assert (target_uploads / "photo.jpg").read_bytes() == b"different existing photo"
+
+
+def test_bundle_verification_rejects_tampered_photo(tmp_path):
+    live_db = tmp_path / "source.db"
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    create_database(live_db, "data")
+    (uploads / "photo.jpg").write_bytes(b"original photo")
+    bundle = tmp_path / "backup.zip"
+    backup_bundle(live_db, uploads, bundle)
+
+    import zipfile
+    tampered = tmp_path / "tampered.zip"
+    with zipfile.ZipFile(bundle, "r") as source, zipfile.ZipFile(tampered, "w") as target:
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename == "uploads/photo.jpg":
+                data = b"changed photo"
+            target.writestr(item, data)
+
+    with pytest.raises(ValueError, match="Photo checksum"):
+        verify_bundle(tampered)
