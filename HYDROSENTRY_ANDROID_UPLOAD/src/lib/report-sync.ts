@@ -8,7 +8,7 @@ import {
   type QueuedReport,
 } from './offline-reports';
 
-export const FLOODLENS_API_URL = 'http://192.168.43.92:8000';
+export const FLOODLENS_API_URL = (process.env.EXPO_PUBLIC_API_URL || 'http://192.168.43.92:8000').replace(/\/+$/, '');
 
 let syncInProgress = false;
 
