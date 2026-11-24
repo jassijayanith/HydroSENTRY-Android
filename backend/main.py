@@ -22,7 +22,7 @@ import urllib.request
 import urllib.error
 
 from fastapi import (
-    FastAPI, HTTPException, Query, Depends, UploadFile, File, Form
+    FastAPI, HTTPException, Query, Depends, UploadFile, File, Form, Request
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -35,6 +35,8 @@ DATABASE = BASE_DIR / "floodlens.db"
 UPLOAD_DIR = BASE_DIR / "uploads"
 MAX_PHOTO_SIZE = 5 * 1024 * 1024
 TOKEN_LIFETIME = 8 * 60 * 60
+ADMIN_LOGIN_MAX_FAILURES = 5
+ADMIN_LOGIN_WINDOW_SECONDS = 15 * 60
 bearer_scheme = HTTPBearer(auto_error=False)
 
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -108,6 +110,19 @@ def initialize_database():
             CREATE UNIQUE INDEX IF NOT EXISTS idx_reports_client_id
             ON reports(client_id)
             WHERE client_id IS NOT NULL
+        """)
+
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS admin_login_attempts (
+                bucket_key TEXT PRIMARY KEY,
+                failures INTEGER NOT NULL DEFAULT 0,
+                window_started_at REAL NOT NULL,
+                locked_until REAL
+            )
+        """)
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_admin_login_locked_until
+            ON admin_login_attempts(locked_until)
         """)
 
         connection.execute("""
@@ -416,11 +431,9 @@ def require_admin(
         if not isinstance(username, str) or not username:
             raise ValueError("Invalid username")
 
-        configured_username = os.environ.get(
-            "FLOODLENS_ADMIN_USERNAME", "admin"
-        )
+        configured_username = os.environ.get("FLOODLENS_ADMIN_USERNAME")
 
-        if not hmac.compare_digest(username, configured_username):
+        if not configured_username or not hmac.compare_digest(username, configured_username):
             raise ValueError("Invalid administrator")
 
         return username
@@ -745,38 +758,110 @@ def get_report(reference: str):
 # ADMINISTRATOR API
 # --------------------------------------------------
 
-@app.post("/api/admin/login")
-def admin_login(credentials: AdminLogin):
-    configured_username = os.environ.get(
-        "FLOODLENS_ADMIN_USERNAME", "admin"
-    )
-    configured_password = os.environ.get(
-        "FLOODLENS_ADMIN_PASSWORD"
-    )
+def admin_login_bucket_key(client_ip: str) -> str:
+    secret_key = os.environ["FLOODLENS_SECRET_KEY"]
+    digest = hmac.new(
+        secret_key.encode(),
+        ("hydrosentry-admin-login:" + client_ip).encode(),
+        hashlib.sha256
+    ).hexdigest()
+    return digest
 
-    if not configured_password or not os.environ.get(
-        "FLOODLENS_SECRET_KEY"
-    ):
+
+def get_admin_login_lockout(bucket_key: str, now: float | None = None) -> int:
+    current = time.time() if now is None else now
+    with get_connection() as connection:
+        row = connection.execute(
+            "SELECT locked_until FROM admin_login_attempts WHERE bucket_key = ?",
+            (bucket_key,)
+        ).fetchone()
+    if row is None or row["locked_until"] is None:
+        return 0
+    return max(0, int(row["locked_until"] - current + 0.999))
+
+
+def record_admin_login_failure(bucket_key: str, now: float | None = None) -> int:
+    current = time.time() if now is None else now
+    with get_connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT failures, window_started_at, locked_until "
+            "FROM admin_login_attempts WHERE bucket_key = ?",
+            (bucket_key,)
+        ).fetchone()
+
+        if row is None or current - row["window_started_at"] >= ADMIN_LOGIN_WINDOW_SECONDS:
+            failures = 1
+            window_started = current
+            locked_until = None
+        else:
+            failures = row["failures"] + 1
+            window_started = row["window_started_at"]
+            locked_until = row["locked_until"]
+
+        if failures >= ADMIN_LOGIN_MAX_FAILURES:
+            locked_until = current + ADMIN_LOGIN_WINDOW_SECONDS
+
+        connection.execute("""
+            INSERT INTO admin_login_attempts (
+                bucket_key, failures, window_started_at, locked_until
+            ) VALUES (?, ?, ?, ?)
+            ON CONFLICT(bucket_key) DO UPDATE SET
+                failures=excluded.failures,
+                window_started_at=excluded.window_started_at,
+                locked_until=excluded.locked_until
+        """, (bucket_key, failures, window_started, locked_until))
+
+    return max(0, int(locked_until - current + 0.999)) if locked_until else 0
+
+
+def clear_admin_login_failures(bucket_key: str) -> None:
+    with get_connection() as connection:
+        connection.execute(
+            "DELETE FROM admin_login_attempts WHERE bucket_key = ?",
+            (bucket_key,)
+        )
+
+
+@app.post("/api/admin/login")
+def admin_login(credentials: AdminLogin, request: Request):
+    configured_username = os.environ.get("FLOODLENS_ADMIN_USERNAME")
+    configured_password = os.environ.get("FLOODLENS_ADMIN_PASSWORD")
+    secret_key = os.environ.get("FLOODLENS_SECRET_KEY")
+
+    if not configured_username or not configured_password or not secret_key:
         raise HTTPException(
             status_code=503,
             detail="Admin authentication is not configured."
         )
 
-    username_ok = hmac.compare_digest(
-        credentials.username,
-        configured_username
-    )
-    password_ok = hmac.compare_digest(
-        credentials.password,
-        configured_password
-    )
+    client_ip = request.client.host if request.client else "unknown"
+    bucket_key = admin_login_bucket_key(client_ip)
+    retry_after = get_admin_login_lockout(bucket_key)
+    if retry_after:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed administrator login attempts. Try again later.",
+            headers={"Retry-After": str(retry_after)}
+        )
+
+    username_ok = hmac.compare_digest(credentials.username, configured_username)
+    password_ok = hmac.compare_digest(credentials.password, configured_password)
 
     if not username_ok or not password_ok:
+        retry_after = record_admin_login_failure(bucket_key)
+        if retry_after:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many failed administrator login attempts. Try again later.",
+                headers={"Retry-After": str(retry_after)}
+            )
         raise HTTPException(
             status_code=401,
             detail="Incorrect administrator username or password."
         )
 
+    clear_admin_login_failures(bucket_key)
     return {
         "access_token": create_admin_token(configured_username),
         "token_type": "bearer",
