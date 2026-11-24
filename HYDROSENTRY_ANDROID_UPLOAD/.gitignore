@@ -41,3 +41,13 @@ example
 # generated native folders
 /ios
 /android
+
+# HYDROSENTRY local secrets and data
+.env
+.env.*
+!.env.example
+*.db
+*.sqlite
+*.sqlite3
+*.jks
+*.keystore
