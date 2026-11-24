@@ -14,3 +14,11 @@ ios/
 *.db
 *.sqlite
 *.sqlite3
+
+# Runtime data must never be committed
+**/*.db
+**/*.db.*
+**/*.sqlite
+**/*.sqlite.*
+**/uploads/*
+!**/uploads/.gitkeep
