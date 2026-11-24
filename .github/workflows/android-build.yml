@@ -74,16 +74,16 @@ jobs:
           df -h /
           df -i /
 
-      - name: Build ARM64 debug APK
+      - name: Build ARMv7 (armeabi-v7a) debug APK
         working-directory: HYDROSENTRY_ANDROID_UPLOAD/android
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon --max-workers=2 --no-build-cache -PreactNativeArchitectures=arm64-v8a assembleDebug
+          ./gradlew --no-daemon --max-workers=2 --no-build-cache -PreactNativeArchitectures=armeabi-v7a assembleDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: HYDROSENTRY-Android-APK
+          name: HYDROSENTRY-Android-APK-armeabi-v7a
           path: HYDROSENTRY_ANDROID_UPLOAD/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
