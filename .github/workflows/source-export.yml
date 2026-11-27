@@ -1,0 +1,29 @@
+name: HYDROSENTRY Source Export
+
+on:
+  push:
+    branches:
+      - export/source-download-20261127
+
+permissions:
+  contents: read
+
+jobs:
+  export-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Create source ZIP
+        run: |
+          mkdir -p dist
+          git archive --format=zip --prefix=HYDROSENTRY/ HEAD -o dist/HYDROSENTRY-main.zip
+          ls -lh dist/HYDROSENTRY-main.zip
+      - name: Upload source ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: HYDROSENTRY-source-main
+          path: dist/HYDROSENTRY-main.zip
+          retention-days: 1
