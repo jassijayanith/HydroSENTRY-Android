@@ -197,11 +197,7 @@ function PublicApp() {
     <main className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <div className="brand-icon">🌊</div>
-          <div>
-            <h1>HYDROSENTRY</h1>
-            <p>INTELLIGENT FLOOD MONITORING</p>
-          </div>
+          <h1>🌊 HYDROSENTRY</h1>
         </div>
 
         <div className={`connection-status ${backendOnline ? 'online' : 'offline'}`}>

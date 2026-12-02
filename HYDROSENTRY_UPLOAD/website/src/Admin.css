@@ -1378,3 +1378,387 @@
   }
   .notification-table-wrap .risk-map-table { min-width:820px; }
 }
+
+/* HYDROSENTRY Roboflow photo review */
+.hydro-ai-photo-panel {
+  display: grid;
+  gap: 12px;
+  margin: 16px 0;
+  padding: 14px;
+  background: #0a1d2c;
+  border: 1px solid #25465c;
+  border-radius: 9px;
+}
+.hydro-ai-report-photo {
+  display: block;
+  width: 100%;
+  max-height: 340px;
+  object-fit: contain;
+  background: #061522;
+  border-radius: 7px;
+}
+.hydro-ai-no-photo {
+  color: #9bb4c6;
+  font-size: 12px;
+}
+.hydro-ai-analyse-button {
+  padding: 11px 16px;
+  border: 0;
+  border-radius: 7px;
+  background: #087f91;
+  color: white;
+  font-weight: 700;
+  cursor: pointer;
+}
+.hydro-ai-analyse-button:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+.hydro-ai-error {
+  padding: 10px;
+  color: #ffc3c3;
+  background: #401e29;
+  border: 1px solid #814052;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.hydro-ai-result {
+  padding: 12px;
+  color: #dcecf5;
+  background: #102b3e;
+  border: 1px solid #286078;
+  border-radius: 7px;
+}
+.hydro-ai-result h3 {
+  margin: 0 0 7px;
+  color: #60d9c0;
+  font-size: 14px;
+}
+.hydro-ai-result p {
+  font-size: 11px;
+  color: #a9c2d1;
+}
+.hydro-ai-result pre {
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  color: #dcecf5;
+}
+/* HYDROSENTRY - Roboflow assessment layout improvements */
+.hydro-ai-result {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 18px;
+    margin-top: 16px;
+    border-radius: 12px;
+    overflow-wrap: anywhere;
+}
+
+.hydro-ai-result h3,
+.hydro-ai-result h4 {
+    margin: 0;
+    line-height: 1.4;
+}
+
+.hydro-ai-classification {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 7px;
+    line-height: 1.5;
+}
+
+.hydro-ai-classification > span,
+.hydro-ai-score-grid > div > span {
+    display: block;
+    font-size: 13px;
+    opacity: 0.8;
+}
+
+.hydro-ai-classification > strong {
+    display: block;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.hydro-ai-score-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.hydro-ai-score-grid > div {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 7px;
+    min-width: 0;
+    padding: 13px;
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 10px;
+    background: rgba(255,255,255,0.04);
+}
+
+.hydro-ai-score-grid > div > strong {
+    display: block;
+    font-size: 20px;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+
+.hydro-ai-detections {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.hydro-ai-detection-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: rgba(255,255,255,0.05);
+}
+
+.hydro-ai-detection-item span {
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.hydro-ai-detection-item strong {
+    flex-shrink: 0;
+    min-width: 28px;
+    text-align: center;
+}
+
+.hydro-ai-warning {
+    padding: 13px;
+    border-left: 4px solid #e5a23b;
+    border-radius: 8px;
+    background: rgba(229,162,59,0.09);
+    line-height: 1.5;
+}
+
+.hydro-ai-warning strong {
+    display: block;
+    margin-bottom: 7px;
+}
+
+.hydro-ai-warning p {
+    margin: 0;
+    line-height: 1.5;
+}
+
+.hydro-ai-technical {
+    padding-top: 10px;
+    border-top: 1px solid rgba(255,255,255,0.12);
+}
+
+.hydro-ai-technical summary {
+    cursor: pointer;
+    font-weight: 600;
+    line-height: 1.5;
+}
+
+.hydro-ai-technical pre {
+    max-width: 100%;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+    .hydro-ai-result {
+        padding: 13px;
+        gap: 13px;
+    }
+
+    .hydro-ai-score-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* HYDROSENTRY header brand visibility correction */
+.admin-topbar .admin-brand strong {
+  color: #f8fafc !important;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.admin-topbar .admin-brand small {
+  color: #cbd5e1 !important;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+}
+
+.admin-topbar .admin-brand-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: #123047;
+  font-size: 29px;
+  flex-shrink: 0;
+}
+
+.admin-topbar .admin-user {
+  color: #cbd5e1 !important;
+}
+
+/* Exact HYDROSENTRY uploaded logo */
+.admin-topbar .admin-brand-logo {
+  display: block !important;
+  width: 230px !important;
+  height: 64px !important;
+  object-fit: contain !important;
+  object-position: left center !important;
+  background: transparent !important;
+}
+
+/* Exact HYDROSENTRY uploaded logo */
+.admin-topbar .admin-brand-logo {
+  display: block !important;
+  width: 230px !important;
+  height: 64px !important;
+  object-fit: contain !important;
+  object-position: left center !important;
+  background: transparent !important;
+}
+
+/* ==========================================
+   HYDROSENTRY BRIGHT TEAL ADMIN THEME
+   ========================================== */
+
+/* Top navigation bar */
+.admin-topbar {
+  background: linear-gradient(110deg, #087f78 0%, #079b91 55%, #10b9a8 100%) !important;
+  border-bottom: 1px solid #35c8ba !important;
+  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.18) !important;
+}
+
+.admin-topbar .admin-brand strong {
+  color: #ffffff !important;
+}
+
+.admin-topbar .admin-brand small {
+  color: #e0fffa !important;
+}
+
+.admin-topbar .admin-user {
+  color: #ffffff !important;
+}
+
+/* Primary action buttons */
+.admin-page .admin-primary {
+  background: linear-gradient(135deg, #0d9488, #06b6a4) !important;
+  color: #ffffff !important;
+  border: 1px solid #5eead4 !important;
+  border-radius: 9px !important;
+  font-weight: 700 !important;
+  box-shadow: 0 3px 8px rgba(6, 182, 164, 0.20);
+  transition: background .2s ease, transform .2s ease, box-shadow .2s ease;
+}
+
+.admin-page .admin-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #0f766e, #0d9488) !important;
+  transform: translateY(-1px);
+  box-shadow: 0 5px 13px rgba(6, 182, 164, 0.28);
+}
+
+/* Logout button */
+.admin-topbar .admin-logout {
+  background: #ffffff !important;
+  color: #087f78 !important;
+  border: 1px solid #ccfbf1 !important;
+  border-radius: 9px !important;
+  font-weight: 800 !important;
+}
+
+.admin-topbar .admin-logout:hover {
+  background: #ccfbf1 !important;
+  color: #065f59 !important;
+}
+
+/* Sidebar active item */
+.admin-sidebar button.active,
+.admin-sidebar .active {
+  box-shadow: 0 3px 12px rgba(20, 184, 166, 0.22);
+}
+
+/* Disabled buttons */
+.admin-page button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Secondary action buttons */
+.admin-page .analytics-export {
+  border-color: #0d9488 !important;
+  color: #0f766e !important;
+}
+
+.admin-page .analytics-export:hover {
+  background: #ccfbf1 !important;
+}
+
+
+/* HYDROSENTRY full horizontal brand logo */
+.admin-topbar .admin-brand-logo {
+  display: block !important;
+  width: 190px !important;
+  height: 58px !important;
+  padding: 3px 8px;
+  box-sizing: border-box;
+  object-fit: contain !important;
+  object-position: left center !important;
+  background: #f8fafc;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+/* HYDROSENTRY - larger, prominent header branding */
+.admin-topbar {
+  min-height: 82px !important;
+  padding-top: 8px !important;
+  padding-bottom: 8px !important;
+}
+
+.admin-topbar .admin-brand {
+  display: flex !important;
+  align-items: center !important;
+  gap: 14px !important;
+  flex-shrink: 0 !important;
+  min-width: 0 !important;
+}
+
+.admin-topbar .admin-brand-logo {
+  display: block !important;
+  width: 300px !important;
+  min-width: 300px !important;
+  height: 76px !important;
+  max-width: none !important;
+  object-fit: contain !important;
+  object-position: left center !important;
+  padding: 2px !important;
+  background: transparent !important;
+  border-radius: 0 !important;
+  flex-shrink: 0 !important;
+}
+
+@media (max-width: 600px) {
+  .admin-topbar .admin-brand-logo {
+    width: 210px !important;
+    min-width: 210px !important;
+    height: 64px !important;
+  }
+}

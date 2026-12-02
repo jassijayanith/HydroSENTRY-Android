@@ -25,3 +25,6 @@ ios/
 
 # Local SQLite maintenance backups
 /backend/backups/
+
+# Allow the Capacitor Android source project
+!/HYDROSENTRY_UPLOAD/website/android/

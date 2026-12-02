@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">HYDROSENTRY</string>
+    <string name="title_activity_main">HYDROSENTRY</string>
+    <string name="package_name">com.hydrosentry.app</string>
+    <string name="custom_url_scheme">com.hydrosentry.app</string>
+</resources>

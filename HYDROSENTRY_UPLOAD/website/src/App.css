@@ -1218,3 +1218,12 @@ footer { order:6; margin-top:25px; }
 .report-map-actions button { border: 1px solid #d4dde7; border-radius: 7px; padding: 6px 9px; background: #fff; color: #334155; font-size: 11px; font-weight: 700; cursor: pointer; }
 .report-photo-preview { display: block; width: min(100%, 260px); max-height: 170px; margin-top: 8px; object-fit: cover; border: 1px solid #d7e0e9; border-radius: 9px; }
 @media (max-width: 600px) { .report-location-map { height: 230px; } .report-map-actions { align-items: flex-start; flex-direction: column; } }
+
+
+/* HYDROSENTRY logo size adjustment only */
+.topbar .brand img.brand-logo {
+    height: 44px;
+    width: auto;
+    max-width: 190px;
+    object-fit: contain;
+}

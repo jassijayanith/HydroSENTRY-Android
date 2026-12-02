@@ -19,10 +19,13 @@ interface Report {
   description: string;
   verification_status: string;
   ai_classification: string;
+  photo_url?: string | null;
   created_at: string;
   review_notes: string | null;
   reviewed_by: string | null;
   reviewed_at: string | null;
+  ai_analysis?: any | null;
+  ai_analysis_created_at?: string | null;
 }
 
 interface AuditEntry {
@@ -116,6 +119,37 @@ interface IntelligenceData {
   data_note: string;
 }
 
+
+interface NewsfirstArticle {
+  title: string;
+  url: string;
+  language: string;
+  source_url: string;
+  excerpt: string;
+  published_label?: string | null;
+}
+
+interface NewsfirstCheck {
+  report_reference: string;
+  district: string;
+  location_name: string | null;
+  severity: string;
+  status: string;
+  checked_at: string | null;
+  articles: NewsfirstArticle[];
+  notice?: string;
+  source_errors?: { language: string; message: string }[];
+  languages_checked?: string[];
+}
+
+interface NewsfirstData {
+  source: string;
+  checks: NewsfirstCheck[];
+  last_checked: string | null;
+  notice?: string;
+}
+
+
 function Admin() {
   const [token, setToken] = useState(
     () => sessionStorage.getItem('floodlens_admin_token') || ''
@@ -132,12 +166,17 @@ function Admin() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const [activeTab, setActiveTab] = useState<'reports' | 'audit' | 'analytics' | 'riskmap' | 'intelligence'>('riskmap');
+  const [activeTab, setActiveTab] = useState<'reports' | 'audit' | 'analytics' | 'riskmap' | 'intelligence' | 'media'>('riskmap');
   const [intelligence, setIntelligence] = useState<IntelligenceData | null>(null);
   const [intelligenceLoading, setIntelligenceLoading] = useState(false);
   const [savingIntelligenceSettings, setSavingIntelligenceSettings] = useState(false);
   const [notificationData, setNotificationData] = useState<NotificationData | null>(null);
   const [notificationBusy, setNotificationBusy] = useState(false);
+
+  const [newsfirstData, setNewsfirstData] = useState<NewsfirstData | null>(null);
+  const [newsfirstLoading, setNewsfirstLoading] = useState(false);
+  const [newsfirstError, setNewsfirstError] = useState('');
+
   const [digestPreferences, setDigestPreferences] = useState({ daily_digest_enabled: false, daily_digest_hour: 18 });
 
   const [intelligenceSettings, setIntelligenceSettings] = useState({ window_hours: 24, severe_threshold: 3, total_threshold: 8, cooldown_minutes: 180 });
@@ -287,6 +326,27 @@ function Admin() {
     }
   }, [token, authorizedFetch]);
 
+
+  const loadNewsfirstChecks = useCallback(async () => {
+    if (!token) return;
+
+    setNewsfirstLoading(true);
+    setNewsfirstError('');
+
+    try {
+      const data = await authorizedFetch('/api/admin/newsfirst/checks?limit=100');
+      setNewsfirstData(data as NewsfirstData);
+    } catch (err) {
+      setNewsfirstError(
+        err instanceof Error
+          ? err.message
+          : 'Could not load Newsfirst checks.'
+      );
+    } finally {
+      setNewsfirstLoading(false);
+    }
+  }, [token, authorizedFetch]);
+
   const loadNotifications = useCallback(async () => {
     if (!token) return;
     try {
@@ -385,8 +445,9 @@ function Admin() {
     if (token && activeTab === 'audit') loadAudit();
     if (token && (activeTab === 'analytics' || activeTab === 'riskmap')) loadAnalytics();
     if (token && activeTab === 'intelligence') loadIntelligence();
+    if (token && activeTab === 'media') loadNewsfirstChecks();
     if (token && activeTab === 'intelligence') { loadNotifications(); loadDigestPreferences(); }
-  }, [token, activeTab, loadAudit, loadAnalytics, loadIntelligence, loadNotifications, loadDigestPreferences]);
+  }, [token, activeTab, loadAudit, loadAnalytics, loadIntelligence, loadNewsfirstChecks, loadNotifications, loadDigestPreferences]);
 
   // Keep map/analytics data fresh while the administrator is viewing either tab.
   useEffect(() => {
@@ -414,6 +475,19 @@ function Admin() {
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [token, activeTab, loadIntelligence]);
+
+  useEffect(() => {
+    if (!token || activeTab !== 'media') return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') loadNewsfirstChecks();
+    };
+    const interval = window.setInterval(refresh, 60000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [token, activeTab, loadNewsfirstChecks]);
 
   // Create the geographic risk map only while its tab is open.
   useEffect(() => {
@@ -888,6 +962,12 @@ function Admin() {
             Early-warning engine
             {intelligence?.open_alert_count ? ` (${intelligence.open_alert_count})` : ''}
           </button>
+          <button
+            className={activeTab === 'media' ? 'active' : ''}
+            onClick={() => setActiveTab('media')}
+          >
+            Media Monitoring
+          </button>
         </aside>
         <div className="admin-tab-content">
         {activeTab === 'reports' && (
@@ -929,6 +1009,93 @@ function Admin() {
                   </div>
 
                   <p className="admin-description">{report.description}</p>
+                  <div className="hydro-ai-photo-panel">
+                    {report.photo_url ? (
+                      <img
+                        className="hydro-ai-report-photo"
+                        src={`${API_BASE_URL}${report.photo_url}`}
+                        alt={`Photograph attached to report ${report.reference}`}
+                        loading="lazy"
+                      />
+                    ) : (
+                      <p className="hydro-ai-no-photo">No photograph attached to this report.</p>
+                    )}
+
+                    {Boolean(report.ai_analysis) && (() => {
+                        const result: any = report.ai_analysis;
+                        const workflow = Array.isArray(result?.workflow_result)
+                          ? result.workflow_result[0]
+                          : null;
+                        const classification = workflow?.image_classification;
+                        const predictions: any[] = Array.isArray(workflow?.detections?.predictions)
+                          ? workflow.detections.predictions
+                          : [];
+                        const counts: Record<string, number> = {};
+
+                        predictions.forEach((item: any) => {
+                          const label = String(item?.class || 'other');
+                          counts[label] = (counts[label] || 0) + 1;
+                        });
+
+                        return (
+                          <div className="hydro-ai-result">
+                            <h3>Roboflow Photo Assessment</h3>
+
+                            <div className="hydro-ai-classification">
+                              <span>Visual classification</span>
+                              <strong>
+                                {String(classification?.top || 'Classification unavailable').replace(/_/g, ' ')}
+                              </strong>
+                            </div>
+
+                            <div className="hydro-ai-score-grid">
+                              <div>
+                                <span>Classification score</span>
+                                <strong>
+                                  {typeof classification?.confidence === 'number'
+                                    ? `${(classification.confidence * 100).toFixed(1)}%`
+                                    : 'Not provided'}
+                                </strong>
+                              </div>
+                              <div>
+                                <span>Detected features</span>
+                                <strong>{predictions.length}</strong>
+                              </div>
+                            </div>
+
+                            <h4>Detected visual features</h4>
+
+                            {Object.keys(counts).length > 0 ? (
+                              <div className="hydro-ai-detections">
+                                {Object.entries(counts).map(([label, count]) => (
+                                  <div className="hydro-ai-detection-item" key={label}>
+                                    <span>{label.replace(/_/g, ' ')}</span>
+                                    <strong>{count}</strong>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <p>No detection details returned.</p>
+                            )}
+
+                            <div className="hydro-ai-warning">
+                              <strong>Administrator review required</strong>
+                              <p>
+                                AI findings describe visible photograph content only.
+                                They do not establish incident probability, location,
+                                date, water depth, damage or road safety.
+                                Do not automatically verify or reject this report.
+                              </p>
+                            </div>
+
+                            <details className="hydro-ai-technical">
+                              <summary>View technical Roboflow output</summary>
+                              <pre>{JSON.stringify(result, null, 2)}</pre>
+                            </details>
+                          </div>
+                        );
+                      })()}
+                  </div>
 
                   <div className="admin-detail-grid">
                     <div>
@@ -1359,6 +1526,7 @@ function Admin() {
               </section>
             </div>
 
+
             <section className="risk-map-extra-card" style={{ marginTop: 16 }}>
               <section className="risk-map-extra-card">
                 <div className="analytics-card-heading"><h3>Daily email digest</h3><span>{digestPreferences.daily_digest_enabled ? 'ENABLED' : 'DISABLED'}</span></div>
@@ -1394,6 +1562,140 @@ function Admin() {
             </section>
             <p className="risk-map-refresh-note">Last evaluated: {intelligence?.generated_at ? new Date(intelligence.generated_at).toLocaleString() : 'Not yet evaluated'}. The backend evaluates reports and processes email notifications every 60 seconds while the server is running.</p>
             <div className="risk-map-disclaimer"><strong>How to interpret levels:</strong> CRITICAL means the severe-report threshold was reached; ELEVATED means the total-report threshold was reached; WATCH means activity is above the baseline watch trigger; NORMAL means neither threshold was reached. These are operational triage labels derived from community reports, not predictions of flood probability.</div>
+          </section>
+        )}
+
+        {activeTab === 'media' && (
+          <section className="analytics-panel">
+            <div className="analytics-toolbar">
+              <div>
+                <h2>Media Monitoring</h2>
+                <p>Newsfirst flood-related coverage checks across English, Sinhala and Tamil.</p>
+              </div>
+              <button
+                className="admin-primary"
+                onClick={loadNewsfirstChecks}
+                disabled={newsfirstLoading}
+              >
+                {newsfirstLoading ? 'Refreshing...' : '↻ Refresh results'}
+              </button>
+            </div>
+
+            <section className="risk-map-extra-card" style={{ marginTop: 16 }}>
+              <div className="analytics-toolbar">
+                <div>
+                  <h3>Newsfirst Flood-News Corroboration</h3>
+                  <p>Automatic checks across English, Sinhala and Tamil Newsfirst coverage.</p>
+                </div>
+                <button
+                  className="analytics-export"
+                  onClick={loadNewsfirstChecks}
+                  disabled={newsfirstLoading}
+                >
+                  {newsfirstLoading ? 'Refreshing...' : 'Refresh results'}
+                </button>
+              </div>
+
+              <div className="admin-warning">
+                <strong>Media corroboration - not official verification</strong>
+                <p>
+                  HYDROSENTRY checks Newsfirst headlines for flood-related terms
+                  and matching locations. A matching article does not prove that
+                  an individual citizen report is genuine. No match does not mean
+                  that flooding is absent. Source availability and language coverage
+                  may vary.
+                </p>
+              </div>
+
+              {newsfirstError && (
+                <div className="admin-warning" role="alert">
+                  <strong>Newsfirst check history could not be loaded</strong>
+                  <p>{newsfirstError}</p>
+                </div>
+              )}
+
+              {newsfirstLoading && !newsfirstData ? (
+                <p className="analytics-empty">Loading Newsfirst check results...</p>
+              ) : !newsfirstData || newsfirstData.checks.length === 0 ? (
+                <p className="analytics-empty">
+                  No Newsfirst checks have been recorded yet. New citizen reports
+                  are checked automatically in the background.
+                </p>
+              ) : (
+                <div style={{ display: 'grid', gap: 12, marginTop: 14 }}>
+                  <div className="analytics-card-heading">
+                    <strong>{newsfirstData.checks.length} recent report checks</strong>
+                    <span>{newsfirstData.source}</span>
+                  </div>
+
+                  {newsfirstData.checks.map((check) => (
+                    <article
+                      key={check.report_reference}
+                      style={{
+                        border: '1px solid #e2e8f0',
+                        borderLeft: `5px solid ${
+                          check.status === 'MATCH_FOUND' ? '#0f9f6e' :
+                          check.status === 'CHECK_FAILED' ? '#dc2626' : '#64748b'
+                        }`,
+                        borderRadius: 10,
+                        padding: 13,
+                        background: '#fff',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                        <div>
+                          <strong>{check.report_reference}</strong>
+                          <p style={{ margin: '5px 0', color: '#64748b', fontSize: 13 }}>
+                            {check.district} District · {check.location_name || 'Location not specified'} · {check.severity}
+                          </p>
+                          <small style={{ color: '#64748b' }}>
+                            Checked: {check.checked_at ? new Date(check.checked_at).toLocaleString() : 'Pending'}
+                            {check.languages_checked?.length ? ` · Languages: ${check.languages_checked.join(', ')}` : ''}
+                          </small>
+                        </div>
+                        <span className={`intelligence-level ${
+                          check.status === 'MATCH_FOUND' ? 'normal' :
+                          check.status === 'CHECK_FAILED' ? 'critical' : 'open'
+                        }`}>{check.status.replace(/_/g, ' ')}</span>
+                      </div>
+
+                      {check.articles.length > 0 ? (
+                        <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
+                          {check.articles.map((article) => (
+                            <div key={article.url} style={{ borderTop: '1px solid #e2e8f0', paddingTop: 9 }}>
+                              <strong style={{ display: 'block', color: '#0f172a' }}>{article.title}</strong>
+                              <small style={{ color: '#64748b' }}>
+                                Newsfirst · {article.language}
+                                {article.published_label ? ` · Published: ${article.published_label}` : ''}
+                              </small>
+                              <div>
+                                <a className="analytics-export" href={article.url} target="_blank" rel="noopener noreferrer">
+                                  Open Newsfirst article
+                                </a>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="analytics-empty" style={{ marginTop: 9 }}>
+                          {check.status === 'CHECK_FAILED'
+                            ? 'Newsfirst could not be reached during this check.'
+                            : 'No matching Newsfirst headline was found in the pages checked.'}
+                        </p>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+
+              <p className="risk-map-refresh-note">
+                Sources: <a href="https://english.newsfirst.lk/" target="_blank" rel="noopener noreferrer">English</a>
+                {' · '}<a href="https://sinhala.newsfirst.lk/" target="_blank" rel="noopener noreferrer">Sinhala</a>
+                {' · '}<a href="https://www.newsfirst.lk/tamil/home" target="_blank" rel="noopener noreferrer">Tamil</a>
+                {newsfirstData?.last_checked ? ` · Latest check: ${new Date(newsfirstData.last_checked).toLocaleString()}` : ''}
+              </p>
+            </section>
+
           </section>
         )}
 
