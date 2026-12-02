@@ -1,0 +1,67 @@
+﻿name: HYDROSENTRY Capacitor Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'HYDROSENTRY_UPLOAD/website/**'
+      - '.github/workflows/capacitor-android.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: HYDROSENTRY_UPLOAD/website/package-lock.json
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Install website dependencies
+        working-directory: HYDROSENTRY_UPLOAD/website
+        run: npm ci
+
+      - name: Build website
+        working-directory: HYDROSENTRY_UPLOAD/website
+        run: npm run build
+
+      - name: Synchronize Capacitor Android project
+        working-directory: HYDROSENTRY_UPLOAD/website
+        run: npx cap sync android
+
+      - name: Build debug APK
+        working-directory: HYDROSENTRY_UPLOAD/website/android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: HYDROSENTRY-Android-Debug-APK
+          path: HYDROSENTRY_UPLOAD/website/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
