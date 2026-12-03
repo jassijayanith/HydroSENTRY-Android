@@ -6,6 +6,7 @@ from typing import Optional
 import asyncio
 import base64
 import hashlib
+import html as html_lib
 import hmac
 import json
 import re
@@ -1573,6 +1574,87 @@ def send_email_message(subject: str, body: str, recipient: str | None = None,
         message["Importance"] = "high"
         message["X-Priority"] = "1"
     message.set_content(body)
+
+    # Add a responsive, table-based HTML presentation for individual Severe alerts.
+    # The plain-text part above remains available for clients that do not render HTML.
+    if subject.startswith("HYDROSENTRY — SEVERE FLOOD REPORT:"):
+        fields = {}
+        disclaimer = ""
+        for line in body.splitlines():
+            if ": " in line:
+                key, value = line.split(": ", 1)
+                fields[key.strip()] = value.strip()
+        marker = "IMPORTANT: "
+        if marker in body:
+            disclaimer = body.split(marker, 1)[1].strip()
+
+        labels = (
+            ("Report reference", "Report reference"),
+            ("District", "District"),
+            ("Location", "Reported location"),
+            ("Severity selected by reporter", "Severity"),
+            ("Submitted at (UTC)", "Submitted at (UTC)"),
+            ("Location method", "Location method"),
+            ("Description", "Community description"),
+        )
+        rows = []
+        for key, label in labels:
+            value = fields.get(key, "Not provided")
+            rows.append(
+                '<tr>'
+                f'<td style="padding:11px 14px;border-bottom:1px solid #e8edf2;'
+                'width:34%;color:#526174;font-size:13px;font-weight:600;'
+                'vertical-align:top;">'
+                f'{html_lib.escape(label)}</td>'
+                '<td style="padding:11px 14px;border-bottom:1px solid #e8edf2;'
+                'color:#172536;font-size:14px;line-height:1.5;'
+                'vertical-align:top;white-space:pre-wrap;">'
+                f'{html_lib.escape(value)}</td></tr>'
+            )
+
+        disclaimer_html = html_lib.escape(disclaimer or
+            "This community-submitted report has not been independently verified.")
+        html_body = (
+            '<!doctype html><html><body style="margin:0;padding:24px 10px;'
+            'background:#f2f5f8;font-family:Arial,Helvetica,sans-serif;color:#172536;">'
+            '<table role="presentation" cellpadding="0" cellspacing="0" border="0" '
+            'width="100%" style="max-width:680px;margin:0 auto;background:#ffffff;'
+            'border:1px solid #e1e7ee;border-radius:12px;overflow:hidden;">'
+            '<tr><td style="padding:25px 28px;background:#10243a;color:#ffffff;">'
+            '<div style="font-size:12px;letter-spacing:2px;font-weight:700;'
+            'color:#a9c5d8;">HYDROSENTRY · COMMUNITY FLOOD INTELLIGENCE</div>'
+            '<div style="font-size:25px;line-height:1.25;font-weight:700;'
+            'margin-top:12px;">Severe flood report received</div>'
+            '<div style="font-size:13px;color:#d5e1eb;margin-top:7px;">'
+            'A new community submission requires prompt review.</div></td></tr>'
+            '<tr><td style="padding:22px 28px 8px;">'
+            '<span style="display:inline-block;padding:7px 11px;border-radius:20px;'
+            'background:#fff1f0;color:#b42318;font-size:12px;font-weight:700;'
+            'letter-spacing:.5px;">SEVERE · REVIEW REQUIRED</span>'
+            '<span style="display:inline-block;margin-left:8px;padding:7px 11px;'
+            'border-radius:20px;background:#fff7e6;color:#8a5200;'
+            'font-size:12px;font-weight:700;">UNVERIFIED</span></td></tr>'
+            '<tr><td style="padding:12px 28px 22px;">'
+            '<table role="presentation" cellpadding="0" cellspacing="0" border="0" '
+            'width="100%" style="border:1px solid #e8edf2;border-collapse:collapse;">'
+            + "".join(rows) +
+            '</table></td></tr>'
+            '<tr><td style="padding:0 28px 24px;">'
+            '<div style="padding:15px 16px;border-left:4px solid #d97706;'
+            'background:#fff8eb;color:#694b16;font-size:12px;line-height:1.6;">'
+            '<strong>Important verification notice</strong><br>'
+            + disclaimer_html +
+            '</div></td></tr>'
+            '<tr><td style="padding:17px 28px;background:#f7f9fb;'
+            'border-top:1px solid #e8edf2;color:#667487;font-size:11px;'
+            'line-height:1.6;">Automated notification from HYDROSENTRY. '
+            'This message is for situational awareness and does not constitute '
+            'an official flood warning or confirmation. Please review the report '
+            'and follow guidance from the relevant authorities.</td></tr>'
+            '</table></body></html>'
+        )
+        message.add_alternative(html_body, subtype="html")
+
     context = ssl.create_default_context()
     if config["security"] == "ssl":
         with smtplib.SMTP_SSL(config["host"], config["port"], timeout=20, context=context) as smtp:
