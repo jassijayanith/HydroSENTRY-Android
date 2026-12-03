@@ -12,7 +12,7 @@ on:
         description: Backend base URL (no trailing slash)
         required: false
         type: string
-        default: "http://192.168.43.92:8000"
+        default: ""
 
 permissions:
   contents: read
@@ -29,7 +29,7 @@ jobs:
       run:
         working-directory: HYDROSENTRY_ANDROID_UPLOAD
     env:
-      EXPO_PUBLIC_API_URL: ${{ vars.HYDROSENTRY_API_URL || inputs.api_url || 'http://192.168.43.92:8000' }}
+      EXPO_PUBLIC_API_URL: ${{ vars.HYDROSENTRY_API_URL || inputs.api_url || '' }}
 
     steps:
       - name: Checkout repository
@@ -62,6 +62,17 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Validate public API URL
+        run: |
+          if [ -z "$EXPO_PUBLIC_API_URL" ]; then
+            echo "Set repository variable HYDROSENTRY_API_URL or provide api_url when running this workflow."
+            exit 1
+          fi
+          case "$EXPO_PUBLIC_API_URL" in
+            https://*) ;;
+            *) echo "Production API URL must use HTTPS."; exit 1 ;;
+          esac
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund

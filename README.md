@@ -19,3 +19,8 @@ This development build permits cleartext HTTP for LAN testing. Disable cleartext
 ## Security
 
 Do not commit .env files, databases, real report data, passwords, tokens, or Android signing keys.
+
+
+## Cloud deployment
+
+See [DEPLOYMENT_FREE.md](DEPLOYMENT_FREE.md) for the Render + Neon + Cloudflare R2 + Vercel deployment guide, environment variables, and the read-only SQLite-to-PostgreSQL migration procedure. SQLite remains the default for local development; PostgreSQL is enabled by setting `DATABASE_URL`.

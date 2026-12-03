@@ -20,13 +20,14 @@ import uuid
 import urllib.parse
 import urllib.request
 import urllib.error
+from html.parser import HTMLParser
 
 from fastapi import (
-    FastAPI, HTTPException, Query, Depends, UploadFile, File, Form, Request
+    FastAPI, HTTPException, Query, Depends, UploadFile, File, Form, Request, BackgroundTasks
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field, model_validator
 
 
@@ -48,10 +49,16 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 @contextmanager
 def get_connection():
-    connection = sqlite3.connect(DATABASE, timeout=20)
-    connection.row_factory = sqlite3.Row
+    database_url = os.environ.get("DATABASE_URL", "").strip()
+    if database_url:
+        from db_compat import connect_postgres
+        connection = connect_postgres(database_url)
+    else:
+        connection = sqlite3.connect(DATABASE, timeout=20)
+        connection.row_factory = sqlite3.Row
     try:
-        connection.execute("PRAGMA foreign_keys = ON")
+        if not database_url:
+            connection.execute("PRAGMA foreign_keys = ON")
         yield connection
         connection.commit()
     except Exception:
@@ -110,6 +117,22 @@ def initialize_database():
             CREATE UNIQUE INDEX IF NOT EXISTS idx_reports_client_id
             ON reports(client_id)
             WHERE client_id IS NOT NULL
+        """)
+
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS report_ai_analyses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                report_reference TEXT NOT NULL,
+                result_json TEXT NOT NULL,
+                analyzed_by TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (report_reference)
+                    REFERENCES reports(reference) ON DELETE CASCADE
+            )
+        """)
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_report_ai_analyses_reference
+            ON report_ai_analyses(report_reference)
         """)
 
         connection.execute("""
@@ -324,6 +347,11 @@ class AdminReport(PublicReport):
     review_notes: str | None
     reviewed_by: str | None
     reviewed_at: str | None
+    ai_analysis: dict | list | None = None
+    ai_analysis_created_at: str | None = None
+    newsfirst_status: str | None = None
+    newsfirst_checked_at: str | None = None
+    newsfirst_analysis: dict | list | None = None
 
 
 class AdminLogin(BaseModel):
@@ -579,6 +607,313 @@ def validate_image(data: bytes, content_type: str | None):
 
 
 # --------------------------------------------------
+
+
+# --------------------------------------------------
+# NEWSFIRST FLOOD-NEWS CORROBORATION (NOT OFFICIAL VERIFICATION)
+# --------------------------------------------------
+
+NEWSFIRST_SOURCES = [
+    {
+        "language": "English",
+        "url": "https://english.newsfirst.lk/",
+    },
+    {
+        "language": "Sinhala",
+        "url": "https://sinhala.newsfirst.lk/",
+    },
+    {
+        "language": "Tamil",
+        "url": "https://www.newsfirst.lk/tamil/home",
+    },
+]
+
+NEWSFIRST_FLOOD_TERMS = (
+    "flood", "flooding", "flooded", "inundation", "overflow",
+    "heavy rain", "heavy rainfall", "river rises", "water level",
+    "landslide", "ගංවතුර", "ගංවතුර තත්ත්වය", "අධික වැසි", "වැසි", "අධික වර්ෂා",
+    "නායයෑම්", "ජල මට්ටම", "வெள்ளம்", "வெள்ளப்பெருக்கு",
+    "கடும் மழை", "அடைமழை", "வெள்ள அனர்த்தம்", "நீர்ப்பெருக்கு", "மழை", "ஆற்றில்", "நீர்மட்டம்", "மண்சரிவு",
+)
+
+NEWSFIRST_DISTRICT_ALIASES = {
+    "batticaloa": ("batticaloa", "மட்டக்களப்பு", "මඩකලපුව"),
+    "ampara": ("ampara", "அம்பாறை", "අම්පාර"),
+    "trincomalee": ("trincomalee", "திருகோணமலை", "ත්‍රිකුණාමලය"),
+    "colombo": ("colombo", "கொழும்பு", "කොළඹ"),
+    "gampaha": ("gampaha", "கம்பஹா", "ගම්පහ"),
+    "kalutara": ("kalutara", "களுத்துறை", "කළුතර"),
+    "kandy": ("kandy", "கண்டி", "මහනුවර"),
+    "matale": ("matale", "மாத்தளை", "මාතලේ"),
+    "nuwara eliya": ("nuwara eliya", "நுவரெலியா", "නුවරඑළිය"),
+    "galle": ("galle", "காலி", "ගාල්ල"),
+    "matara": ("matara", "மாத்தறை", "මාතර"),
+    "hambantota": ("hambantota", "அம்பாந்தோட்டை", "හම්බන්තොට"),
+    "jaffna": ("jaffna", "யாழ்ப்பாணம்", "යාපනය"),
+    "kilinochchi": ("kilinochchi", "கிளிநொச்சி", "කිලිනොච්චිය"),
+    "mannar": ("mannar", "மன்னார்", "මන්නාරම"),
+    "mullaitivu": ("mullaitivu", "முல்லைத்தீவு", "මුලතිව්"),
+    "vavuniya": ("vavuniya", "வவுனியா", "වවුනියාව"),
+    "kurunegala": ("kurunegala", "குருநாகல்", "කුරුණෑගල"),
+    "puttalam": ("puttalam", "புத்தளம்", "පුත්තලම"),
+    "anuradhapura": ("anuradhapura", "அனுராதபுரம்", "අනුරාධපුරය"),
+    "polonnaruwa": ("polonnaruwa", "பொலன்னறுவை", "පොළොන්නරුව"),
+    "badulla": ("badulla", "பதுளை", "බදුල්ල"),
+    "monaragala": ("monaragala", "மொனராகலை", "මොනරාගල"),
+    "ratnapura": ("ratnapura", "இரத்தினபுரி", "රත්නපුර"),
+    "kegalle": ("kegalle", "கேகாலை", "කෑගල්ල"),
+}
+
+
+def initialize_newsfirst_database():
+    with get_connection() as connection:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS report_newsfirst_checks (
+                report_reference TEXT PRIMARY KEY,
+                status TEXT NOT NULL DEFAULT 'PENDING',
+                result_json TEXT,
+                checked_at TEXT,
+                error TEXT,
+                FOREIGN KEY (report_reference)
+                    REFERENCES reports(reference) ON DELETE CASCADE
+            )
+        """)
+        connection.execute("""
+            CREATE INDEX IF NOT EXISTS idx_newsfirst_checks_checked
+            ON report_newsfirst_checks(checked_at DESC)
+        """)
+
+
+class NewsfirstAnchorParser(HTMLParser):
+    """Extract visible linked headlines from Newsfirst listing pages."""
+    def __init__(self):
+        super().__init__()
+        self.items = []
+        self._href = None
+        self._parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() == "a":
+            self._href = dict(attrs).get("href", "")
+            self._parts = []
+
+    def handle_data(self, data):
+        if self._href is not None:
+            value = " ".join(data.split())
+            if value:
+                self._parts.append(value)
+
+    def handle_endtag(self, tag):
+        if tag.lower() == "a" and self._href is not None:
+            title = " ".join(self._parts).strip()
+            if title and self._href:
+                self.items.append((title, self._href))
+            self._href = None
+            self._parts = []
+
+
+def fetch_newsfirst_headlines(source):
+    request = urllib.request.Request(
+        source["url"],
+        headers={
+            "User-Agent": "Mozilla/5.0 (compatible; HYDROSENTRY/1.0; flood-news-check)",
+            "Accept": "text/html,application/xhtml+xml",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=12) as response:
+        html = response.read(2 * 1024 * 1024).decode("utf-8", errors="replace")
+
+    parser = NewsfirstAnchorParser()
+    parser.feed(html)
+
+    results = []
+    seen = set()
+    for title, href in parser.items:
+        article_url = urllib.parse.urljoin(source["url"], href)
+        parsed = urllib.parse.urlparse(article_url)
+        if parsed.scheme not in ("http", "https"):
+            continue
+        if not any(host in parsed.netloc.lower() for host in (
+            "newsfirst.lk", "english.newsfirst.lk", "sinhala.newsfirst.lk"
+        )):
+            continue
+        if article_url in seen:
+            continue
+        seen.add(article_url)
+        if len(title) < 12:
+            continue
+        published_match = re.search(
+            r"\b(\d{2}-\d{2}-\d{4})\s*\|\s*(\d{1,2}:\d{2}\s*[AP]M)\b",
+            title,
+            re.IGNORECASE,
+        )
+        published_label = (
+            f"{published_match.group(1)} {published_match.group(2)}"
+            if published_match else None
+        )
+        results.append({
+            "title": title[:500],
+            "url": article_url,
+            "language": source["language"],
+            "source_url": source["url"],
+            "excerpt": title[:500],
+            "published_label": published_label,
+        })
+        if len(results) >= 150:
+            break
+    return results
+
+
+def _newsfirst_location_terms(report):
+    district = (report.get("district") or "").strip().lower()
+    terms = []
+    if district:
+        terms.append(district)
+        for key, aliases in NEWSFIRST_DISTRICT_ALIASES.items():
+            if key == district or key in district or district in key:
+                terms.extend(aliases)
+
+    location = (report.get("location_name") or "").strip()
+    if location:
+        terms.append(location)
+
+    # Keep only meaningful words from the supplied location description.
+    description = (report.get("description") or "").strip()
+    for token in re.findall(r"[A-Za-z][A-Za-z'-]{3,}|[\u0B80-\u0BFF]{3,}|[\u0D80-\u0DFF]{3,}", description):
+        if token.lower() not in {"water", "flood", "flooding", "rain", "please", "help", "near"}:
+            terms.append(token)
+
+    unique = []
+    seen = set()
+    for term in terms:
+        value = " ".join(str(term).lower().split())
+        if len(value) >= 3 and value not in seen:
+            seen.add(value)
+            unique.append(value)
+    return unique
+
+
+def check_newsfirst_report(reference: str):
+    """Compare a citizen report with visible Newsfirst headlines in 3 languages."""
+    with get_connection() as connection:
+        report_row = connection.execute("""
+            SELECT reference, district, location_name, description, created_at
+            FROM reports WHERE reference = ?
+        """, (reference,)).fetchone()
+    if report_row is None:
+        return
+
+    report = dict(report_row)
+    with get_connection() as connection:
+        cursor = connection.execute("""
+            INSERT OR IGNORE INTO report_newsfirst_checks (
+                report_reference, status
+            ) VALUES (?, 'CHECKING')
+        """, (reference,))
+        if cursor.rowcount != 1:
+            return
+
+    checked_at = datetime.now(timezone.utc).isoformat()
+    all_headlines = []
+    source_errors = []
+    successful_sources = 0
+
+    for source in NEWSFIRST_SOURCES:
+        try:
+            all_headlines.extend(fetch_newsfirst_headlines(source))
+            successful_sources += 1
+        except Exception as exc:
+            source_errors.append({
+                "language": source["language"],
+                "message": str(exc)[:300],
+            })
+
+    if successful_sources == 0:
+        result = {
+            "source": "Newsfirst Sri Lanka",
+            "status": "CHECK_FAILED",
+            "articles": [],
+            "source_errors": source_errors,
+            "notice": "Newsfirst could not be reached. This is not evidence that no related news exists.",
+        }
+        status = "CHECK_FAILED"
+    else:
+        location_terms = _newsfirst_location_terms(report)
+        matches = []
+        for item in all_headlines:
+            searchable = (item["title"] + " " + item["excerpt"]).lower()
+            has_flood_term = any(term in searchable for term in NEWSFIRST_FLOOD_TERMS)
+            has_location = any(term in searchable for term in location_terms)
+            if has_flood_term and has_location:
+                matches.append(item)
+
+        # Remove duplicate article URLs across language pages.
+        unique_matches = []
+        seen_urls = set()
+        for item in matches:
+            if item["url"] not in seen_urls:
+                seen_urls.add(item["url"])
+                unique_matches.append(item)
+
+        status = "MATCH_FOUND" if unique_matches else "NO_MATCH_FOUND"
+        result = {
+            "source": "Newsfirst Sri Lanka",
+            "status": status,
+            "languages_checked": [source["language"] for source in NEWSFIRST_SOURCES if not any(e["language"] == source["language"] for e in source_errors)],
+            "articles": unique_matches[:20],
+            "source_errors": source_errors,
+            "notice": (
+                "Media corroboration only. A matching headline does not verify "
+                "the citizen report or prove flooding at the reported location."
+            ),
+        }
+
+    with get_connection() as connection:
+        connection.execute("""
+            UPDATE report_newsfirst_checks
+            SET status = ?, result_json = ?, checked_at = ?, error = ?
+            WHERE report_reference = ?
+        """, (
+            status,
+            json.dumps(result, ensure_ascii=False),
+            checked_at,
+            "; ".join(item["message"] for item in source_errors)[:1000] or None,
+            reference,
+        ))
+    print(f"[NEWSFIRST] Report {reference}: {status}.")
+
+
+def get_newsfirst_admin_checks(limit=100):
+    with get_connection() as connection:
+        rows = connection.execute("""
+            SELECT c.report_reference, c.status, c.result_json, c.checked_at,
+                   r.district, r.location_name, r.severity, r.created_at
+            FROM report_newsfirst_checks c
+            JOIN reports r ON r.reference = c.report_reference
+            ORDER BY COALESCE(c.checked_at, r.created_at) DESC
+            LIMIT ?
+        """, (limit,)).fetchall()
+
+    checks = []
+    for row in rows:
+        item = dict(row)
+        try:
+            parsed = json.loads(item.pop("result_json") or "{}")
+        except json.JSONDecodeError:
+            parsed = {}
+        item["articles"] = parsed.get("articles", [])
+        item["notice"] = parsed.get("notice")
+        item["source_errors"] = parsed.get("source_errors", [])
+        item["languages_checked"] = parsed.get("languages_checked", [])
+        checks.append(item)
+    return {
+        "source": "Newsfirst Sri Lanka",
+        "checks": checks,
+        "last_checked": checks[0]["checked_at"] if checks else None,
+        "notice": "News matches are media corroboration, not official verification of citizen reports.",
+    }
+
+
 # APPLICATION
 # --------------------------------------------------
 
@@ -601,6 +936,7 @@ async def intelligence_monitor_loop():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     initialize_database()
+    initialize_newsfirst_database()
     monitor_task = asyncio.create_task(intelligence_monitor_loop())
     try:
         yield
@@ -619,21 +955,81 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+_local_origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:8081",
+    "http://127.0.0.1:8081",
+]
+_configured_origins = [
+    item.strip() for item in os.environ.get("HYDROSENTRY_CORS_ORIGINS", "").split(",")
+    if item.strip()
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:8081",
-        "http://127.0.0.1:8081",
-    ],
+    allow_origins=list(dict.fromkeys(_local_origins + _configured_origins)),
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PATCH", "PUT"],
+    allow_methods=["GET", "POST", "PATCH", "PUT", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
 )
 
-# Uploaded images are served from the backend's uploads directory.
-app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+def _r2_settings():
+    keys = (
+        "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY",
+        "R2_BUCKET_NAME", "R2_PUBLIC_BASE_URL",
+    )
+    values = {key: os.environ.get(key, "").strip() for key in keys}
+    present = [bool(value) for value in values.values()]
+    if any(present) and not all(present):
+        raise RuntimeError("Cloudflare R2 configuration is incomplete; set all five R2 variables.")
+    if not any(present) and os.environ.get("HYDROSENTRY_REQUIRE_R2", "").lower() == "true":
+        raise RuntimeError("Cloudflare R2 is required for hosted photo storage but is not configured.")
+    return values if all(present) else None
+
+def _r2_client(settings):
+    try:
+        import boto3
+    except ImportError as exc:
+        raise RuntimeError("R2 storage requires boto3; install backend requirements.") from exc
+    return boto3.client(
+        "s3",
+        endpoint_url=f"https://{settings['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
+        aws_access_key_id=settings["R2_ACCESS_KEY_ID"],
+        aws_secret_access_key=settings["R2_SECRET_ACCESS_KEY"],
+        region_name="auto",
+    )
+
+def store_uploaded_photo(filename: str, data: bytes, content_type: str | None = None):
+    """Store photos in R2 when configured; otherwise use local disk for development."""
+    settings = _r2_settings()
+    if settings:
+        _r2_client(settings).put_object(
+            Bucket=settings["R2_BUCKET_NAME"], Key=filename, Body=data,
+            ContentType=content_type or "application/octet-stream",
+        )
+        return
+    (UPLOAD_DIR / filename).write_bytes(data)
+
+def delete_uploaded_photo(filename: str):
+    settings = _r2_settings()
+    if settings:
+        _r2_client(settings).delete_object(Bucket=settings["R2_BUCKET_NAME"], Key=filename)
+    else:
+        (UPLOAD_DIR / filename).unlink(missing_ok=True)
+
+@app.get("/uploads/{filename}")
+def get_uploaded_photo(filename: str):
+    # Filenames are generated UUIDs; reject path separators and traversal.
+    if not re.fullmatch(r"[a-fA-F0-9-]+\.(?:jpg|jpeg|png|webp)", filename):
+        raise HTTPException(status_code=404, detail="Photo not found.")
+    settings = _r2_settings()
+    if settings:
+        public_base = settings["R2_PUBLIC_BASE_URL"].rstrip("/")
+        return RedirectResponse(f"{public_base}/{filename}", status_code=302)
+    path = UPLOAD_DIR / filename
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Photo not found.")
+    return FileResponse(path)
 
 
 # --------------------------------------------------
@@ -666,11 +1062,16 @@ def health():
     response_model=PublicReport,
     status_code=201
 )
-def create_report(report: ReportCreate):
-    result, _created = save_report_record(
+def create_report(
+    report: ReportCreate,
+    background_tasks: BackgroundTasks,
+):
+    result, created = save_report_record(
         report,
         report.client_id
     )
+    if created and result and result.get("reference"):
+        background_tasks.add_task(check_newsfirst_report, result["reference"])
     return result
 
 
@@ -680,6 +1081,7 @@ def create_report(report: ReportCreate):
     status_code=201
 )
 async def create_report_with_photo(
+    background_tasks: BackgroundTasks,
     report_data: str = Form(...),
     photo: UploadFile = File(...)
 ):
@@ -706,20 +1108,28 @@ async def create_report_with_photo(
     extension = validate_image(data, photo.content_type)
 
     filename = uuid.uuid4().hex + extension
-    destination = UPLOAD_DIR / filename
-
     try:
-        destination.write_bytes(data)
+        store_uploaded_photo(filename, data, photo.content_type)
         result, created = save_report_record(
             report,
             report.client_id,
             filename
         )
         if not created:
-            destination.unlink(missing_ok=True)
+            delete_uploaded_photo(filename)
+        elif result and result.get("reference"):
+            background_tasks.add_task(
+                process_report_photo,
+                result["reference"],
+                data
+            )
+            background_tasks.add_task(
+                check_newsfirst_report,
+                result["reference"]
+            )
         return result
     except Exception:
-        destination.unlink(missing_ok=True)
+        delete_uploaded_photo(filename)
         raise
     finally:
         await photo.close()
@@ -890,7 +1300,37 @@ def admin_list_reports(
                    created_at, review_notes, reviewed_by, reviewed_at,
                    CASE WHEN photo_path IS NOT NULL
                         THEN '/uploads/' || photo_path
-                        ELSE NULL END AS photo_url
+                        ELSE NULL END AS photo_url,
+                   (
+                       SELECT result_json
+                       FROM report_ai_analyses ai
+                       WHERE ai.report_reference = reports.reference
+                       ORDER BY ai.id DESC LIMIT 1
+                   ) AS ai_analysis_json,
+                   (
+                       SELECT created_at
+                       FROM report_ai_analyses ai
+                       WHERE ai.report_reference = reports.reference
+                       ORDER BY ai.id DESC LIMIT 1
+                   ) AS ai_analysis_created_at,
+                   (
+                       SELECT status
+                       FROM report_newsfirst_checks nf
+                       WHERE nf.report_reference = reports.reference
+                       LIMIT 1
+                   ) AS newsfirst_status,
+                   (
+                       SELECT checked_at
+                       FROM report_newsfirst_checks nf
+                       WHERE nf.report_reference = reports.reference
+                       LIMIT 1
+                   ) AS newsfirst_checked_at,
+                   (
+                       SELECT result_json
+                       FROM report_newsfirst_checks nf
+                       WHERE nf.report_reference = reports.reference
+                       LIMIT 1
+                   ) AS newsfirst_analysis_json
             FROM reports
         """
 
@@ -912,7 +1352,22 @@ def admin_list_reports(
                 (limit,)
             ).fetchall()
 
-    return [dict(row) for row in results]
+    output = []
+    for row in results:
+        item = dict(row)
+        raw_analysis = item.pop("ai_analysis_json", None)
+        try:
+            item["ai_analysis"] = json.loads(raw_analysis) if raw_analysis else None
+        except (TypeError, json.JSONDecodeError):
+            item["ai_analysis"] = None
+        raw_newsfirst = item.pop("newsfirst_analysis_json", None)
+        try:
+            item["newsfirst_analysis"] = json.loads(raw_newsfirst) if raw_newsfirst else None
+        except (TypeError, json.JSONDecodeError):
+            item["newsfirst_analysis"] = None
+        output.append(item)
+
+    return output
 
 
 @app.patch("/api/admin/reports/{reference}/verification")
@@ -1449,6 +1904,15 @@ def _evaluate_intelligence(connection, settings, now):
     return totals, districts
 
 
+
+@app.get("/api/admin/newsfirst/checks")
+def admin_get_newsfirst_checks(
+    admin: str = Depends(require_admin),
+    limit: int = Query(default=100, ge=1, le=500),
+):
+    return get_newsfirst_admin_checks(limit)
+
+
 @app.get("/api/admin/intelligence")
 def admin_get_intelligence(
     admin: str = Depends(require_admin),
@@ -1658,3 +2122,150 @@ def admin_acknowledge_intelligence_alert(
             ))
     return {"message": "Alert acknowledged.", "id": alert_id, "status": "ACKNOWLEDGED"}
 
+
+# --------------------------------------------------
+# FREE AI ASSISTANCE (conservative; never auto-verifies reports)
+# --------------------------------------------------
+from ai_services import analyse_text, analyse_image, fetch_feed_evidence
+
+def strip_ai_image_payloads(value):
+    if isinstance(value, dict):
+        return {
+            key: strip_ai_image_payloads(item)
+            for key, item in value.items()
+            if key.lower() not in {
+                "output_image",
+                "output_images",
+                "visualization_image",
+            }
+        }
+    if isinstance(value, list):
+        return [strip_ai_image_payloads(item) for item in value]
+    return value
+
+
+def process_report_photo(reference: str, image_bytes: bytes):
+    """Analyse a newly submitted photo once, without delaying report submission."""
+    try:
+        # Atomically claim this report so duplicate tasks cannot scan it twice.
+        with get_connection() as connection:
+            cursor = connection.execute("""
+                UPDATE reports
+                SET ai_classification = 'ANALYSING'
+                WHERE reference = ?
+                  AND ai_classification = 'PENDING'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM report_ai_analyses
+                      WHERE report_reference = ?
+                  )
+            """, (reference, reference))
+
+            if cursor.rowcount != 1:
+                return
+
+        result = analyse_image(image_bytes)
+        cleaned_result = strip_ai_image_payloads(result)
+        result_json = json.dumps(
+            cleaned_result,
+            ensure_ascii=False,
+            default=str
+        )
+        created_at = datetime.now(timezone.utc).isoformat()
+        provider = str(
+            cleaned_result.get("provider", "configured-ai")
+            if isinstance(cleaned_result, dict)
+            else "configured-ai"
+        )
+
+        with get_connection() as connection:
+            connection.execute("""
+                INSERT INTO report_ai_analyses (
+                    report_reference, result_json, analyzed_by, created_at
+                )
+                VALUES (?, ?, ?, ?)
+            """, (reference, result_json, provider, created_at))
+
+            connection.execute("""
+                UPDATE reports
+                SET ai_classification = 'ANALYSED'
+                WHERE reference = ?
+            """, (reference,))
+
+        print(f"[AUTO AI] Report {reference} analysed and saved.")
+
+    except Exception as exc:
+        try:
+            with get_connection() as connection:
+                connection.execute("""
+                    UPDATE reports
+                    SET ai_classification = 'PENDING'
+                    WHERE reference = ?
+                      AND ai_classification = 'ANALYSING'
+                """, (reference,))
+        except Exception as db_exc:
+            print(f"[AUTO AI] Could not reset status for {reference}: {db_exc}")
+
+        print(f"[AUTO AI] Analysis failed for {reference}: {exc}")
+
+
+class AITextRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=3000)
+
+class EvidenceRequest(BaseModel):
+    query: str = Field(min_length=2, max_length=500)
+    max_age_hours: int = Field(default=72, ge=1, le=720)
+
+@app.post("/api/ai/analyse-text")
+def ai_analyse_text(payload: AITextRequest):
+    try:
+        return analyse_text(payload.text)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+@app.post("/api/ai/analyse-image")
+async def ai_analyse_image(
+    photo: UploadFile = File(...),
+    admin: str = Depends(require_admin),
+):
+    data = await photo.read(MAX_PHOTO_SIZE + 1)
+    await photo.close()
+
+    if len(data) > MAX_PHOTO_SIZE:
+        raise HTTPException(status_code=413, detail="Image must be 5 MB or smaller.")
+
+    try:
+        validate_image(data, photo.content_type)
+        result = analyse_image(data)
+
+        def remove_image_payloads(value):
+            if isinstance(value, dict):
+                return {
+                    key: remove_image_payloads(item)
+                    for key, item in value.items()
+                    if key.lower() not in {
+                        "output_image",
+                        "output_images",
+                        "visualization_image",
+                    }
+                }
+            if isinstance(value, list):
+                return [remove_image_payloads(item) for item in value]
+            return value
+
+        return remove_image_payloads(result)
+
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Image analysis failed: {exc}") from exc
+@app.post("/api/ai/evidence-check")
+def ai_evidence_check(payload: EvidenceRequest):
+    items = fetch_feed_evidence(payload.query, payload.max_age_hours)
+    return {
+        "query": payload.query,
+        "matches": items,
+        "match_count": len(items),
+        "assessment": "SUPPORTING_MATERIAL_FOUND" if items else "NO_MATCHING_FEED_ITEMS_FOUND",
+        "warning": "No matching article is not evidence that a community report is false. Feed matches are leads for administrator review, not confirmation.",
+        "configured_feed_count": len([x for x in os.getenv("HYDROSENTRY_EVIDENCE_FEEDS", "").split(",") if x.strip()]),
+    }

@@ -28,3 +28,11 @@ ios/
 
 # Allow the Capacitor Android source project
 !/HYDROSENTRY_UPLOAD/website/android/
+
+# Python runtime and local secrets
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+backend/uploads/*
+!backend/uploads/.gitkeep

@@ -1,0 +1,2 @@
+﻿# Optional hosted Roboflow Workflow client
+inference-sdk>=1.5.0,<2

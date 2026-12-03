@@ -8,7 +8,7 @@ import {
   type QueuedReport,
 } from './offline-reports';
 
-export const FLOODLENS_API_URL = (process.env.EXPO_PUBLIC_API_URL || 'http://192.168.43.92:8000').replace(/\/+$/, '');
+export const FLOODLENS_API_URL = (process.env.EXPO_PUBLIC_API_URL || '').trim().replace(/\/+$/, '');
 
 let syncInProgress = false;
 
@@ -20,6 +20,9 @@ function imageMimeType(uri: string): string {
 }
 
 async function uploadOneReport(item: QueuedReport): Promise<void> {
+  if (!FLOODLENS_API_URL) {
+    throw new Error('Backend URL is not configured. Set EXPO_PUBLIC_API_URL when building the app.');
+  }
   await markReportSyncing(item.client_id);
 
   try {
