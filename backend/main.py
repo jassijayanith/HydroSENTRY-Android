@@ -935,13 +935,19 @@ async def intelligence_monitor_loop():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    initialize_database()
-    initialize_newsfirst_database()
+    # Vercel's PostgreSQL schema is provisioned separately. Do not run DDL or
+    # data-recovery UPDATE statements during serverless cold starts: several
+    # instances can start concurrently and deadlock while migrating tables.
+    # Local deployments retain automatic SQLite initialization.
+    is_vercel = os.environ.get("VERCEL") == "1"
+    if not is_vercel:
+        initialize_database()
+        initialize_newsfirst_database()
 
     # Vercel Functions are request-driven and may be suspended between calls.
     # Never start an infinite monitor loop inside a serverless instance.
     monitor_task = None
-    if os.environ.get("VERCEL") != "1":
+    if not is_vercel:
         monitor_task = asyncio.create_task(intelligence_monitor_loop())
 
     try:
