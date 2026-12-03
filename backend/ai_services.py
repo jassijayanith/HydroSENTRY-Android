@@ -6,7 +6,6 @@ External corroboration only consumes explicitly configured RSS/Atom feeds.
 None of these services can declare a community report true/false or issue warnings.
 """
 from __future__ import annotations
-import tempfile
 import os, re, time, urllib.request, xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -86,73 +85,56 @@ def analyse_image(image_bytes: bytes) -> dict[str, Any]:
     }
 
 def analyse_image_roboflow(image_bytes: bytes) -> dict[str, Any]:
-    """Send an uploaded image to the configured private Roboflow Workflow.
+    """Run the hosted Roboflow Workflow using its lightweight REST API.
 
-    The API key is read only from the backend environment. The temporary image
-    is deleted after inference. Raw Workflow output is retained for reviewers;
-    no report status is changed here.
+    No inference SDK or local model is installed. The image is sent as base64
+    directly to Roboflow; the API key remains server-side.
     """
+    import base64
+    import json
+    from urllib.error import HTTPError, URLError
+
     api_key = os.getenv("ROBOFLOW_API_KEY", "").strip()
     workspace = os.getenv("ROBOFLOW_WORKSPACE", "hydrosentry").strip()
     workflow_id = os.getenv(
         "ROBOFLOW_WORKFLOW_ID",
         "hydrosentry-photo-review-1796195256281",
     ).strip()
-    api_url = os.getenv("ROBOFLOW_API_URL", "https://serverless.roboflow.com").strip()
+    api_url = os.getenv("ROBOFLOW_API_URL", "https://serverless.roboflow.com").rstrip("/")
 
     if not api_key:
-        raise RuntimeError(
-            "Roboflow image analysis is not configured. Set ROBOFLOW_API_KEY "
-            "in the backend environment; do not put it in website or Android code."
-        )
+        raise RuntimeError("Roboflow image analysis is not configured. Set ROBOFLOW_API_KEY in the backend environment.")
     if not workspace or not workflow_id:
         raise RuntimeError("Roboflow workspace and workflow ID must be configured.")
+    if not image_bytes:
+        raise ValueError("Image is empty")
+    if len(image_bytes) > 4 * 1024 * 1024:
+        raise ValueError("Image is too large for the hosted Roboflow workflow request (4 MB limit).")
 
+    endpoint = f"{api_url}/{workspace}/workflows/{workflow_id}"
+    payload = {
+        "api_key": api_key,
+        "inputs": {
+            "image": {
+                "type": "base64",
+                "value": base64.b64encode(image_bytes).decode("ascii"),
+            }
+        },
+    }
+    request = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST",
+    )
     try:
-        from inference_sdk import InferenceHTTPClient, InferenceConfiguration
-    except ImportError as exc:
-        raise RuntimeError(
-            "Roboflow SDK is not installed. Install requirements-ai-roboflow.txt "
-            "inside the backend virtual environment."
-        ) from exc
-
-    suffix = ".jpg"
-    try:
-        from PIL import Image
-        import io
-        with Image.open(io.BytesIO(image_bytes)) as im:
-            fmt = (im.format or "JPEG").upper()
-            suffix = ".png" if fmt == "PNG" else ".webp" if fmt == "WEBP" else ".jpg"
-    except Exception:
-        # The API route validates the uploaded image before this function.
-        pass
-
-    temp_path = None
-    try:
-        with tempfile.NamedTemporaryFile(prefix="hydrosentry_", suffix=suffix, delete=False) as tmp:
-            tmp.write(image_bytes)
-            temp_path = tmp.name
-
-        client = InferenceHTTPClient(
-            api_url=api_url,
-            api_key=api_key,
-        ).configure(InferenceConfiguration(api_key_transport="header"))
-
-        result = client.run_workflow(
-            workspace_name=workspace,
-            workflow_id=workflow_id,
-            images={"image": temp_path},
-            use_cache=True,
-        )
-    except Exception as exc:
-        # Do not translate provider/network failures into a negative image result.
+        with urllib.request.urlopen(request, timeout=60) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        detail = exc.read(1200).decode("utf-8", errors="replace")
+        raise RuntimeError(f"Roboflow HTTP {exc.code}: {detail}") from exc
+    except (URLError, TimeoutError, ValueError) as exc:
         raise RuntimeError(f"Roboflow inference unavailable: {type(exc).__name__}: {exc}") from exc
-    finally:
-        if temp_path:
-            try:
-                os.unlink(temp_path)
-            except OSError:
-                pass
 
     return {
         "provider": "roboflow",
