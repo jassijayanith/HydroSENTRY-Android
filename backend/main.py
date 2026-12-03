@@ -1876,7 +1876,8 @@ def _evaluate_intelligence(connection, settings, now):
             level = "NORMAL"
         previous_state = stored_states.get(district)
         previous_level = previous_state["level"] if previous_state else None
-        # District-level transitions remain visible in the dashboard; they do not email.\n        connection.execute("""
+        # District-level transitions remain visible in the dashboard; they do not email.
+        connection.execute("""
             INSERT INTO district_intelligence_state (district, level, report_count, severe_count, updated_at)
             VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(district) DO UPDATE SET level=excluded.level,
@@ -1925,7 +1926,9 @@ def _evaluate_intelligence(connection, settings, now):
                     now_counts["total"], now_counts["severe"],
                     settings["window_hours"], now.isoformat()
                 ))
-                # Aggregate district alerts are dashboard-only. Individual Severe\n                # submissions are emailed when their report record is created.\n
+                # Aggregate district alerts are dashboard-only.
+                # Individual Severe submissions are emailed when their report record is created.
+
     districts.sort(key=lambda item: ({"CRITICAL": 0, "ELEVATED": 1, "WATCH": 2, "NORMAL": 3}[item["level"]], -item["total"]))
     totals = {
         "districts_monitored": len(districts),
