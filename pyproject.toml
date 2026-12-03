@@ -1,2 +1,2 @@
-[tool.vercel]
-entrypoint = "backend.main:app"
+[project.scripts]
+app = "backend.main:app"
