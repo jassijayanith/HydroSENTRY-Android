@@ -958,7 +958,6 @@ async def intelligence_monitor_loop():
             with get_connection() as connection:
                 settings = get_intelligence_settings(connection)
                 _evaluate_intelligence(connection, settings, now)
-                process_daily_digest(connection, now)
             await asyncio.to_thread(deliver_pending_notifications)
         except asyncio.CancelledError:
             raise
