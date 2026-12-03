@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field, model_validator
 
 BASE_DIR = Path(__file__).resolve().parent
 DATABASE = BASE_DIR / "floodlens.db"
-UPLOAD_DIR = BASE_DIR / "uploads"
+UPLOAD_DIR = Path("/tmp/hydrosentry_uploads") if os.environ.get("VERCEL") == "1" else BASE_DIR / "uploads"
 MAX_PHOTO_SIZE = 5 * 1024 * 1024
 TOKEN_LIFETIME = 8 * 60 * 60
 ADMIN_LOGIN_MAX_FAILURES = 5
