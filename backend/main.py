@@ -937,15 +937,22 @@ async def intelligence_monitor_loop():
 async def lifespan(app: FastAPI):
     initialize_database()
     initialize_newsfirst_database()
-    monitor_task = asyncio.create_task(intelligence_monitor_loop())
+
+    # Vercel Functions are request-driven and may be suspended between calls.
+    # Never start an infinite monitor loop inside a serverless instance.
+    monitor_task = None
+    if os.environ.get("VERCEL") != "1":
+        monitor_task = asyncio.create_task(intelligence_monitor_loop())
+
     try:
         yield
     finally:
-        monitor_task.cancel()
-        try:
-            await monitor_task
-        except asyncio.CancelledError:
-            pass
+        if monitor_task is not None:
+            monitor_task.cancel()
+            try:
+                await monitor_task
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(
