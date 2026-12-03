@@ -51,7 +51,10 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 def get_connection():
     database_url = os.environ.get("DATABASE_URL", "").strip()
     if database_url:
-        from db_compat import connect_postgres
+        try:
+            from .db_compat import connect_postgres
+        except ImportError:
+            from db_compat import connect_postgres
         connection = connect_postgres(database_url)
     else:
         connection = sqlite3.connect(DATABASE, timeout=20)
