@@ -54,6 +54,7 @@ function PublicApp() {
   const [lastUpdated, setLastUpdated] = useState('');
   const [backendOnline, setBackendOnline] = useState(false);
   const [reportFormOpen, setReportFormOpen] = useState(false);
+  const [installPanelOpen, setInstallPanelOpen] = useState(false);
 
   async function loadReports() {
     setLoading(true);
@@ -374,6 +375,31 @@ function PublicApp() {
           </div>
         )}
       </section>
+
+      <div className="hs-install-widget">
+        {installPanelOpen && (
+          <section className="hs-install-panel" role="dialog" aria-label="Install HydroSentry Android app">
+            <button className="hs-install-close" onClick={() => setInstallPanelOpen(false)} aria-label="Close install panel">×</button>
+            <p className="hs-install-kicker">HYDROSENTRY MOBILE</p>
+            <h3>Get the Android app</h3>
+            <p className="hs-install-copy">Scan this code with another device, or tap the download button on this phone.</p>
+            <img
+              className="hs-install-qr"
+              src="https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=https%3A%2F%2Fgithub.com%2Fjassijayanith%2FHydroSENTRY-Android%2Freleases%2Flatest"
+              alt="QR code to download the latest HydroSentry Android release"
+              width="180"
+              height="180"
+            />
+            <a className="hs-install-download" href="https://github.com/jassijayanith/HydroSENTRY-Android/releases/latest" target="_blank" rel="noreferrer">
+              Download APK
+            </a>
+            <small>After downloading, open the APK and allow installation from your browser when Android asks.</small>
+          </section>
+        )}
+        <button className="hs-install-fab" onClick={() => setInstallPanelOpen((open) => !open)} aria-expanded={installPanelOpen}>
+          <span aria-hidden="true">▣</span> Install App
+        </button>
+      </div>
 
       {reportFormOpen && (
         <ReportForm
