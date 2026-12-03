@@ -510,6 +510,38 @@ def get_report_by_client_id(client_id: str):
     return get_report_by_reference(result["reference"])
 
 
+def queue_severe_report_email(connection, report: ReportCreate, reference: str, created_at: str):
+    """Queue one high-priority email for each newly stored Severe report."""
+    config = email_configuration()
+    if not config["recipient"]:
+        return False
+
+    subject = f"HYDROSENTRY — SEVERE FLOOD REPORT: {reference}"
+    body = (
+        "HYDROSENTRY — INDIVIDUAL SEVERE REPORT NOTIFICATION\n"
+        "==================================================\n\n"
+        f"Report reference: {reference}\n"
+        f"District: {report.district}\n"
+        f"Location: {report.location_name or 'Not provided'}\n"
+        f"Severity selected by reporter: SEVERE\n"
+        f"Submitted at (UTC): {created_at}\n"
+        f"Location method: {report.location_method}\n\n"
+        f"Description: {report.description}\n\n"
+        "Verification status: UNVERIFIED\n\n"
+        "IMPORTANT: This is an individual community-submitted report. "
+        "It has not necessarily been verified and is not an official government "
+        "warning, measured water level, hydrological forecast, or confirmation "
+        "of flooding. Review the report and follow official local guidance."
+    )
+    connection.execute("""
+        INSERT INTO notification_outbox (
+            alert_id, notification_type, recipient, subject, body,
+            status, created_at, priority
+        ) VALUES (NULL, 'SEVERE_REPORT', ?, ?, ?, 'PENDING', ?, 'HIGH')
+    """, (config["recipient"], subject, body, created_at))
+    return True
+
+
 def save_report_record(
     report: ReportCreate,
     client_id: str | None,
@@ -553,6 +585,8 @@ def save_report_record(
                 client_id,
                 photo_filename
             ))
+            if (report.severity or "").strip().lower() == "severe":
+                queue_severe_report_email(connection, report, reference, created_at)
 
     except sqlite3.IntegrityError:
         # A concurrent retry may have inserted the same client_id.
@@ -1084,6 +1118,8 @@ def create_report(
         report.client_id
     )
     if created and result and result.get("reference"):
+        if (result.get("severity") or "").strip().lower() == "severe":
+            background_tasks.add_task(deliver_pending_notifications)
         background_tasks.add_task(check_newsfirst_report, result["reference"])
     return result
 
@@ -1131,6 +1167,8 @@ async def create_report_with_photo(
         if not created:
             delete_uploaded_photo(filename)
         elif result and result.get("reference"):
+            if (result.get("severity") or "").strip().lower() == "severe":
+                background_tasks.add_task(deliver_pending_notifications)
             background_tasks.add_task(
                 process_report_photo,
                 result["reference"],
@@ -1566,7 +1604,7 @@ def deliver_pending_notifications(limit: int = 20, force: bool = False):
                        attempts, priority
                 FROM notification_outbox
                 WHERE status IN ('PENDING', 'FAILED') AND attempts < 5
-                  AND notification_type IN ('EMAIL', 'TEST', 'DIGEST', 'ESCALATION', 'RESOLUTION')
+                  AND notification_type IN ('SEVERE_REPORT', 'TEST')
                 ORDER BY CASE priority WHEN 'HIGH' THEN 0 ELSE 1 END, id
                 LIMIT ?
             """, (limit,)).fetchall()
@@ -1576,7 +1614,7 @@ def deliver_pending_notifications(limit: int = 20, force: bool = False):
                        attempts, priority
                 FROM notification_outbox
                 WHERE status IN ('PENDING', 'FAILED') AND attempts < 5
-                  AND notification_type IN ('EMAIL', 'TEST', 'DIGEST', 'ESCALATION', 'RESOLUTION')
+                  AND notification_type IN ('SEVERE_REPORT', 'TEST')
                   AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
                 ORDER BY CASE priority WHEN 'HIGH' THEN 0 ELSE 1 END, id
                 LIMIT ?
@@ -1586,7 +1624,7 @@ def deliver_pending_notifications(limit: int = 20, force: bool = False):
     for item in pending:
         kind = item["notification_type"]
         # Email-only release: legacy SMS rows remain in history but are never dispatched.
-        if kind not in ("EMAIL", "TEST", "DIGEST", "ESCALATION", "RESOLUTION"):
+        if kind not in ("SEVERE_REPORT", "TEST"):
             skipped += 1
             continue
         if not email_config["configured"]:
@@ -1836,16 +1874,7 @@ def _evaluate_intelligence(connection, settings, now):
             level = "NORMAL"
         previous_state = stored_states.get(district)
         previous_level = previous_state["level"] if previous_state else None
-        if previous_state and previous_level != level:
-            if previous_level == "ELEVATED" and level == "CRITICAL":
-                _queue_event_email(connection, "ESCALATION", district, level,
-                                   now_counts["total"], now_counts["severe"],
-                                   settings["window_hours"], now.isoformat(), previous_level)
-            elif previous_level in ("CRITICAL", "ELEVATED", "WATCH") and level == "NORMAL":
-                _queue_event_email(connection, "RESOLUTION", district, level,
-                                   now_counts["total"], now_counts["severe"],
-                                   settings["window_hours"], now.isoformat(), previous_level)
-        connection.execute("""
+        # District-level transitions remain visible in the dashboard; they do not email.\n        connection.execute("""
             INSERT INTO district_intelligence_state (district, level, report_count, severe_count, updated_at)
             VALUES (?, ?, ?, ?, ?)
             ON CONFLICT(district) DO UPDATE SET level=excluded.level,
@@ -1894,18 +1923,7 @@ def _evaluate_intelligence(connection, settings, now):
                     now_counts["total"], now_counts["severe"],
                     settings["window_hours"], now.isoformat()
                 ))
-                # When this is an ELEVATED -> CRITICAL transition, the dedicated
-                # escalation email below replaces the generic threshold email.
-                is_escalation_transition = (
-                    alert_level == "CRITICAL" and previous_level == "ELEVATED"
-                )
-                if not is_escalation_transition:
-                    queue_alert_email(
-                        connection, cursor.lastrowid, district, alert_level,
-                        title, message, now_counts["total"], now_counts["severe"],
-                        settings["window_hours"], now.isoformat()
-                    )
-
+                # Aggregate district alerts are dashboard-only. Individual Severe\n                # submissions are emailed when their report record is created.\n
     districts.sort(key=lambda item: ({"CRITICAL": 0, "ELEVATED": 1, "WATCH": 2, "NORMAL": 3}[item["level"]], -item["total"]))
     totals = {
         "districts_monitored": len(districts),
@@ -2025,13 +2043,13 @@ def admin_get_notifications(admin: str = Depends(require_admin)):
                    status, attempts, last_error, created_at, sent_at,
                    priority, next_attempt_at, last_attempt_at,
                    provider_message_id, provider_status
-            FROM notification_outbox WHERE notification_type IN ('EMAIL', 'TEST', 'DIGEST', 'ESCALATION', 'RESOLUTION') ORDER BY id DESC LIMIT 150
+            FROM notification_outbox WHERE notification_type IN ('SEVERE_REPORT', 'TEST') ORDER BY id DESC LIMIT 150
         """).fetchall()
         counts = {
             row["status"]: row["count"]
             for row in connection.execute("""
                 SELECT status, COUNT(*) AS count
-                FROM notification_outbox WHERE notification_type IN ('EMAIL', 'TEST', 'DIGEST', 'ESCALATION', 'RESOLUTION') GROUP BY status
+                FROM notification_outbox WHERE notification_type IN ('SEVERE_REPORT', 'TEST') GROUP BY status
             """).fetchall()
         }
     return {
@@ -2093,7 +2111,7 @@ def admin_retry_notifications(admin: str = Depends(require_admin)):
             row["status"]: row["count"]
             for row in connection.execute("""
                 SELECT status, COUNT(*) AS count
-                FROM notification_outbox WHERE notification_type IN ('EMAIL', 'TEST', 'DIGEST', 'ESCALATION', 'RESOLUTION') GROUP BY status
+                FROM notification_outbox WHERE notification_type IN ('SEVERE_REPORT', 'TEST') GROUP BY status
             """).fetchall()
         }
     return {
