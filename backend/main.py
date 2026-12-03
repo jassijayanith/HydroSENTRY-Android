@@ -2159,7 +2159,10 @@ def admin_acknowledge_intelligence_alert(
 # --------------------------------------------------
 # FREE AI ASSISTANCE (conservative; never auto-verifies reports)
 # --------------------------------------------------
-from ai_services import analyse_text, analyse_image, fetch_feed_evidence
+try:
+    from .ai_services import analyse_text, analyse_image, fetch_feed_evidence
+except ImportError:
+    from ai_services import analyse_text, analyse_image, fetch_feed_evidence
 
 def strip_ai_image_payloads(value):
     if isinstance(value, dict):
