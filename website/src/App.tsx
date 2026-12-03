@@ -205,6 +205,8 @@ function PublicApp() {
           </div>
         </div>
 
+        <a className="hs-admin-entry" href="/admin">Admin Login</a>
+
         <div className={`connection-status ${backendOnline ? 'online' : 'offline'}`}>
           <span className="status-dot"></span>
           {backendOnline ? 'Backend connected' : 'Backend unavailable'}
