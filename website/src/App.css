@@ -1218,3 +1218,20 @@ footer { order:6; margin-top:25px; }
 .report-map-actions button { border: 1px solid #d4dde7; border-radius: 7px; padding: 6px 9px; background: #fff; color: #334155; font-size: 11px; font-weight: 700; cursor: pointer; }
 .report-photo-preview { display: block; width: min(100%, 260px); max-height: 170px; margin-top: 8px; object-fit: cover; border: 1px solid #d7e0e9; border-radius: 9px; }
 @media (max-width: 600px) { .report-location-map { height: 230px; } .report-map-actions { align-items: flex-start; flex-direction: column; } }
+
+
+/* Floating Android app installer */
+.hs-install-widget { position:fixed; right:22px; bottom:22px; z-index:1800; font-family:inherit; }
+.hs-install-fab { display:flex; align-items:center; gap:9px; border:1px solid #4bd9df; border-radius:999px; padding:13px 18px; background:linear-gradient(135deg,#087f9b,#075078); color:#fff; font-size:13px; font-weight:850; box-shadow:0 8px 28px #062a4560; cursor:pointer; }
+.hs-install-fab:hover { transform:translateY(-1px); box-shadow:0 12px 32px #062a4570; }
+.hs-install-fab span { font-size:19px; line-height:1; }
+.hs-install-panel { position:absolute; right:0; bottom:62px; width:min(310px,calc(100vw - 28px)); box-sizing:border-box; padding:22px; border:1px solid #cfe0e9; border-radius:18px; background:#fff; color:#15324a; box-shadow:0 18px 55px #061d35aa; text-align:center; }
+.hs-install-close { position:absolute; right:10px; top:8px; border:0; border-radius:50%; width:30px; height:30px; background:#edf3f7; color:#29465c; font-size:22px; cursor:pointer; }
+.hs-install-kicker { margin:0 0 5px; color:#078c9d; font-size:9px; font-weight:900; letter-spacing:1.5px; }
+.hs-install-panel h3 { margin:0 0 7px; font-size:19px; color:#12344c; }
+.hs-install-copy { margin:0 auto 14px; color:#607789; font-size:12px; line-height:1.5; }
+.hs-install-qr { display:block; width:180px; height:180px; margin:0 auto 14px; padding:7px; background:#fff; border:1px solid #e1e9ef; border-radius:10px; }
+.hs-install-download { display:block; padding:12px 15px; border-radius:9px; background:#078c9d; color:#fff; font-size:13px; font-weight:850; text-decoration:none; }
+.hs-install-download:hover { background:#066f81; }
+.hs-install-panel small { display:block; margin-top:11px; color:#718596; font-size:10px; line-height:1.45; }
+@media(max-width:600px) { .hs-install-widget { right:14px; bottom:14px; } .hs-install-fab { padding:12px 15px; } .hs-install-panel { bottom:58px; } }
