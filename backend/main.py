@@ -2299,3 +2299,5 @@ def ai_evidence_check(payload: EvidenceRequest):
         "warning": "No matching article is not evidence that a community report is false. Feed matches are leads for administrator review, not confirmation.",
         "configured_feed_count": len([x for x in os.getenv("HYDROSENTRY_EVIDENCE_FEEDS", "").split(",") if x.strip()]),
     }
+
+# Deployed from the backend directory by Vercel.
