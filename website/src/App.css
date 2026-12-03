@@ -1235,3 +1235,9 @@ footer { order:6; margin-top:25px; }
 .hs-install-download:hover { background:#066f81; }
 .hs-install-panel small { display:block; margin-top:11px; color:#718596; font-size:10px; line-height:1.45; }
 @media(max-width:600px) { .hs-install-widget { right:14px; bottom:14px; } .hs-install-fab { padding:12px 15px; } .hs-install-panel { bottom:58px; } }
+
+
+/* Direct entry to the protected administrator workspace */
+.hs-admin-entry { display:inline-flex; align-items:center; justify-content:center; padding:8px 13px; border:1px solid #4c819c; border-radius:8px; background:#103e60; color:#e8f7ff; font-size:11px; font-weight:800; text-decoration:none; white-space:nowrap; }
+.hs-admin-entry:hover { background:#0a5876; color:#fff; }
+@media(max-width:600px) { .hs-admin-entry { padding:7px 9px; font-size:10px; } }
