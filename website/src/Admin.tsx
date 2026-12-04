@@ -128,31 +128,44 @@ type RoboflowDetection = {
   box: string | null;
 };
 
-function collectRoboflowDetections(value: unknown, found: RoboflowDetection[] = []): RoboflowDetection[] {
-  if (Array.isArray(value)) {
-    value.forEach((item) => collectRoboflowDetections(item, found));
-    return found;
-  }
-  if (!value || typeof value !== 'object') return found;
+function collectRoboflowDetections(value: unknown): RoboflowDetection[] {
+  const found: RoboflowDetection[] = [];
+  const stack: Array<{ value: unknown; depth: number }> = [{ value, depth: 0 }];
+  let visited = 0;
 
-  const item = value as Record<string, unknown>;
-  const label = item.class ?? item.label ?? item.class_name ?? item.predicted_class;
-  const rawScore = item.confidence ?? item.probability ?? item.score;
-  if (typeof label === 'string' && label.trim()) {
-    const score = typeof rawScore === 'number'
-      ? (rawScore <= 1 ? rawScore * 100 : rawScore)
-      : null;
-    const coordinates = ['x', 'y', 'width', 'height']
-      .filter((key) => typeof item[key] === 'number')
-      .map((key) => `${key.toUpperCase()}: ${Number(item[key]).toFixed(1)}`);
-    found.push({
-      label: label.replace(/[_-]+/g, ' '),
-      confidence: score === null ? null : Math.max(0, Math.min(100, score)),
-      box: coordinates.length ? coordinates.join(' · ') : null,
-    });
-  }
+  // Roboflow workflow output can be large or deeply nested. Bound traversal
+  // so one unusual result can never crash the entire administrator screen.
+  while (stack.length && visited < 2000 && found.length < 100) {
+    const current = stack.pop()!;
+    visited += 1;
+    if (current.depth > 12 || !current.value || typeof current.value !== 'object') continue;
 
-  Object.values(item).forEach((child) => collectRoboflowDetections(child, found));
+    const item = current.value as Record<string, unknown>;
+    const label = item.class ?? item.label ?? item.class_name ?? item.predicted_class;
+    const rawScore = item.confidence ?? item.probability ?? item.score;
+    if (typeof label === 'string' && label.trim()) {
+      const score = typeof rawScore === 'number'
+        ? (rawScore <= 1 ? rawScore * 100 : rawScore)
+        : null;
+      const coordinates = ['x', 'y', 'width', 'height']
+        .filter((key) => typeof item[key] === 'number')
+        .map((key) => `${key.toUpperCase()}: ${Number(item[key]).toFixed(1)}`);
+      found.push({
+        label: label.replace(/[_-]+/g, ' '),
+        confidence: score === null ? null : Math.max(0, Math.min(100, score)),
+        box: coordinates.length ? coordinates.join(' · ') : null,
+      });
+    }
+
+    const children = Array.isArray(current.value)
+      ? current.value
+      : Object.values(item);
+    for (const child of children) {
+      if (child && typeof child === 'object') {
+        stack.push({ value: child, depth: current.depth + 1 });
+      }
+    }
+  }
   return found;
 }
 
@@ -181,7 +194,7 @@ function RoboflowAssessment({ report }: { report: Report }) {
             </div>
             <div>
               <span>Confidence</span>
-              <strong>{report.ai_confidence !== null
+              <strong>{typeof report.ai_confidence === 'number'
                 ? `${report.ai_confidence.toFixed(1)}%`
                 : 'Not provided'}</strong>
             </div>
@@ -1088,7 +1101,7 @@ function Admin() {
                     <div>
                       <span>AI photo double-check</span>
                       <strong>{report.ai_status === 'COMPLETED'
-                        ? `${report.ai_classification} · ${report.ai_confidence !== null ? `${report.ai_confidence.toFixed(1)}% confidence` : 'score unavailable'}`
+                        ? `${report.ai_classification} · ${typeof report.ai_confidence === 'number' ? `${report.ai_confidence.toFixed(1)}% confidence` : 'score unavailable'}`
                         : report.ai_status === 'FAILED' ? 'Review required — AI unavailable' : report.ai_classification}</strong>
                     </div>
                     <div>
