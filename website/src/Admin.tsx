@@ -19,6 +19,8 @@ interface Report {
   description: string;
   verification_status: string;
   ai_classification: string;
+  ai_analysis: Record<string, unknown> | unknown[] | null;
+  ai_analysis_created_at: string | null;
   created_at: string;
   review_notes: string | null;
   reviewed_by: string | null;
@@ -968,6 +970,25 @@ function Admin() {
                       <strong>{report.reviewed_by || 'Not reviewed'}</strong>
                     </div>
                   </div>
+
+                  <section className="roboflow-assessment" aria-label="Roboflow AI assessment">
+                    <div className="roboflow-assessment-heading">
+                      <h3>Roboflow AI Assessment</h3>
+                      {report.ai_analysis_created_at && (
+                        <time dateTime={report.ai_analysis_created_at}>
+                          {new Date(report.ai_analysis_created_at).toLocaleString()}
+                        </time>
+                      )}
+                    </div>
+                    {report.ai_analysis ? (
+                      <pre>{JSON.stringify(report.ai_analysis, null, 2)}</pre>
+                    ) : (
+                      <p className="roboflow-assessment-empty">
+                        No saved AI assessment is available for this report yet.
+                        Current report AI status: {report.ai_classification || 'Not assessed'}.
+                      </p>
+                    )}
+                  </section>
 
                   {report.latitude !== null && report.longitude !== null && (
                     <a
