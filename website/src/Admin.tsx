@@ -19,6 +19,9 @@ interface Report {
   description: string;
   verification_status: string;
   ai_classification: string;
+  ai_status: string;
+  ai_confidence: number | null;
+  ai_analyzed_at: string | null;
   created_at: string;
   review_notes: string | null;
   reviewed_by: string | null;
@@ -977,8 +980,10 @@ function Admin() {
                       </strong>
                     </div>
                     <div>
-                      <span>AI classification</span>
-                      <strong>{report.ai_classification}</strong>
+                      <span>AI photo double-check</span>
+                      <strong>{report.ai_status === 'COMPLETED'
+                        ? `${report.ai_classification} · ${report.ai_confidence !== null ? `${report.ai_confidence.toFixed(1)}% confidence` : 'score unavailable'}`
+                        : report.ai_status === 'FAILED' ? 'Review required — AI unavailable' : report.ai_classification}</strong>
                     </div>
                     <div>
                       <span>Submitted</span>
