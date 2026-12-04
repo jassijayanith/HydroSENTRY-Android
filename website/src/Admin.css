@@ -1402,3 +1402,55 @@
   color: #526575;
   font-size: 13px;
 }
+
+
+/* Roboflow assessment report in each administrator report card. */
+.roboflow-assessment {
+  margin: 14px 0;
+  padding: 14px;
+  border: 1px solid #28516a;
+  border-radius: 9px;
+  background: #0a1d2c;
+  color: #e4eff6;
+}
+.roboflow-assessment-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.roboflow-assessment-heading h3 {
+  margin: 0;
+  color: #39d4b0;
+  font-size: 13px;
+}
+.roboflow-assessment-heading time {
+  color: #8eaabd;
+  font-size: 10px;
+}
+.roboflow-assessment details summary {
+  color: #b9d9e9;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+}
+.roboflow-assessment pre {
+  max-height: 300px;
+  overflow: auto;
+  margin: 10px 0 0;
+  padding: 11px;
+  border-radius: 6px;
+  background: #061522;
+  color: #d5e7f1;
+  font: 11px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.roboflow-assessment-empty {
+  margin: 0;
+  color: #a8bdcc;
+  font-size: 11px;
+  line-height: 1.5;
+}
