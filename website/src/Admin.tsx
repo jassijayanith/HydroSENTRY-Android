@@ -23,6 +23,7 @@ interface Report {
   review_notes: string | null;
   reviewed_by: string | null;
   reviewed_at: string | null;
+  photo_url: string | null;
 }
 
 interface AuditEntry {
@@ -929,6 +930,26 @@ function Admin() {
                   </div>
 
                   <p className="admin-description">{report.description}</p>
+
+                  {report.photo_url && (
+                    <div className="admin-report-photo">
+                      <img
+                        src={`${API_BASE_URL}${report.photo_url}`}
+                        alt={`Flood evidence for report ${report.reference}`}
+                        loading="lazy"
+                        onError={(event) => {
+                          event.currentTarget.hidden = true;
+                          const fallback = event.currentTarget.nextElementSibling;
+                          if (fallback instanceof HTMLElement) {
+                            fallback.hidden = false;
+                          }
+                        }}
+                      />
+                      <p className="admin-report-photo-fallback" hidden>
+                        Photo preview unavailable. The report details are still available.
+                      </p>
+                    </div>
+                  )}
 
                   <div className="admin-detail-grid">
                     <div>
