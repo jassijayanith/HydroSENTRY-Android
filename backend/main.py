@@ -331,6 +331,8 @@ class AdminReport(PublicReport):
     review_notes: str | None
     reviewed_by: str | None
     reviewed_at: str | None
+    ai_analysis: dict | list | None = None
+    ai_analysis_created_at: str | None = None
 
 
 class AdminLogin(BaseModel):
@@ -718,6 +720,7 @@ app.add_middleware(
         "http://127.0.0.1:5173",
         "http://localhost:8081",
         "http://127.0.0.1:8081",
+        "https://hydrosentry-web-git-fix-main-admin-roboflow-assessment-jassi15.vercel.app",
     ],
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "PUT"],
@@ -840,7 +843,18 @@ def list_reports(
             LIMIT ?
         """, (limit,)).fetchall()
 
-    return [dict(row) for row in results]
+    reports = []
+    for row in results:
+        report = dict(row)
+        raw_analysis = report.pop("ai_result_json", None)
+        try:
+            report["ai_analysis"] = json.loads(raw_analysis) if raw_analysis else None
+        except (TypeError, ValueError):
+            report["ai_analysis"] = None
+        report["ai_analysis_created_at"] = report.get("ai_analyzed_at")
+        reports.append(report)
+
+    return reports
 
 
 @app.get(
@@ -984,7 +998,7 @@ def admin_list_reports(
                    district, location_name, latitude, longitude,
                    location_method, severity, description,
                    verification_status, ai_classification, ai_status, ai_confidence, ai_analyzed_at,
-                   created_at, review_notes, reviewed_by, reviewed_at,
+                   created_at, review_notes, reviewed_by, reviewed_at, ai_result_json,
                    CASE WHEN photo_path IS NOT NULL
                         THEN '/uploads/' || photo_path
                         ELSE NULL END AS photo_url
@@ -1090,7 +1104,18 @@ def admin_audit_log(
             LIMIT ?
         """, (limit,)).fetchall()
 
-    return [dict(row) for row in results]
+    reports = []
+    for row in results:
+        report = dict(row)
+        raw_analysis = report.pop("ai_result_json", None)
+        try:
+            report["ai_analysis"] = json.loads(raw_analysis) if raw_analysis else None
+        except (TypeError, ValueError):
+            report["ai_analysis"] = None
+        report["ai_analysis_created_at"] = report.get("ai_analyzed_at")
+        reports.append(report)
+
+    return reports
 
 # --------------------------------------------------
 # FLOOD INTELLIGENCE / REPORT-BASED ALERTS

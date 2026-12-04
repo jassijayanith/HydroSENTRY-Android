@@ -22,6 +22,8 @@ interface Report {
   ai_status: string;
   ai_confidence: number | null;
   ai_analyzed_at: string | null;
+  ai_analysis: Record<string, unknown> | unknown[] | null;
+  ai_analysis_created_at: string | null;
   created_at: string;
   review_notes: string | null;
   reviewed_by: string | null;
@@ -118,6 +120,123 @@ interface IntelligenceData {
   alerts: IntelligenceAlert[];
   open_alert_count: number;
   data_note: string;
+}
+
+type RoboflowDetection = {
+  label: string;
+  confidence: number | null;
+  box: string | null;
+};
+
+function collectRoboflowDetections(value: unknown): RoboflowDetection[] {
+  const found: RoboflowDetection[] = [];
+  const stack: Array<{ value: unknown; depth: number }> = [{ value, depth: 0 }];
+  let visited = 0;
+
+  // Roboflow workflow output can be large or deeply nested. Bound traversal
+  // so one unusual result can never crash the entire administrator screen.
+  while (stack.length && visited < 2000 && found.length < 100) {
+    const current = stack.pop()!;
+    visited += 1;
+    if (current.depth > 12 || !current.value || typeof current.value !== 'object') continue;
+
+    const item = current.value as Record<string, unknown>;
+    const label = item.class ?? item.label ?? item.class_name ?? item.predicted_class;
+    const rawScore = item.confidence ?? item.probability ?? item.score;
+    if (typeof label === 'string' && label.trim()) {
+      const score = typeof rawScore === 'number'
+        ? (rawScore <= 1 ? rawScore * 100 : rawScore)
+        : null;
+      const coordinates = ['x', 'y', 'width', 'height']
+        .filter((key) => typeof item[key] === 'number')
+        .map((key) => `${key.toUpperCase()}: ${Number(item[key]).toFixed(1)}`);
+      found.push({
+        label: label.replace(/[_-]+/g, ' '),
+        confidence: score === null ? null : Math.max(0, Math.min(100, score)),
+        box: coordinates.length ? coordinates.join(' · ') : null,
+      });
+    }
+
+    const children = Array.isArray(current.value)
+      ? current.value
+      : Object.values(item);
+    for (const child of children) {
+      if (child && typeof child === 'object') {
+        stack.push({ value: child, depth: current.depth + 1 });
+      }
+    }
+  }
+  return found;
+}
+
+function RoboflowAssessment({ report }: { report: Report }) {
+  const detections = collectRoboflowDetections(report.ai_analysis);
+  const classification = (report.ai_classification || 'Review required')
+    .replace(/[_-]+/g, ' ');
+  const hasAssessment = Boolean(report.ai_analysis);
+
+  return (
+    <section className="roboflow-assessment" aria-label="Roboflow AI assessment">
+      <div className="roboflow-assessment-heading">
+        <h3>AI Photo Assessment</h3>
+        {report.ai_analysis_created_at && (
+          <time dateTime={report.ai_analysis_created_at}>
+            Analysed: {new Date(report.ai_analysis_created_at).toLocaleString()}
+          </time>
+        )}
+      </div>
+      {hasAssessment ? (
+        <>
+          <div className="roboflow-summary">
+            <div>
+              <span>AI result</span>
+              <strong>{classification}</strong>
+            </div>
+            <div>
+              <span>Confidence</span>
+              <strong>{typeof report.ai_confidence === 'number'
+                ? `${report.ai_confidence.toFixed(1)}%`
+                : 'Not provided'}</strong>
+            </div>
+            <div>
+              <span>Assessment status</span>
+              <strong>{report.ai_status === 'COMPLETED' ? 'Completed' : report.ai_status || 'Available'}</strong>
+            </div>
+          </div>
+          {detections.length > 0 ? (
+            <div className="roboflow-detections">
+              <h4>What the AI detected ({detections.length})</h4>
+              {detections.map((detection, index) => (
+                <div className="roboflow-detection" key={`${detection.label}-${index}`}>
+                  <div>
+                    <strong>{detection.label}</strong>
+                    {detection.box && <small>{detection.box}</small>}
+                  </div>
+                  <span>{detection.confidence !== null
+                    ? `${detection.confidence.toFixed(1)}% confidence`
+                    : 'Confidence not provided'}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="roboflow-assessment-empty">
+              The AI assessment was saved, but this result did not include individual detection labels.
+              The overall result above is available for administrator review.
+            </p>
+          )}
+          <details className="roboflow-raw-details">
+            <summary>Technical assessment data</summary>
+            <pre>{JSON.stringify(report.ai_analysis, null, 2)}</pre>
+          </details>
+        </>
+      ) : (
+        <p className="roboflow-assessment-empty">
+          No saved AI assessment is available for this report yet.
+          Status: {report.ai_status || 'Not assessed'}.
+        </p>
+      )}
+    </section>
+  );
 }
 
 function Admin() {
@@ -982,7 +1101,7 @@ function Admin() {
                     <div>
                       <span>AI photo double-check</span>
                       <strong>{report.ai_status === 'COMPLETED'
-                        ? `${report.ai_classification} · ${report.ai_confidence !== null ? `${report.ai_confidence.toFixed(1)}% confidence` : 'score unavailable'}`
+                        ? `${report.ai_classification} · ${typeof report.ai_confidence === 'number' ? `${report.ai_confidence.toFixed(1)}% confidence` : 'score unavailable'}`
                         : report.ai_status === 'FAILED' ? 'Review required — AI unavailable' : report.ai_classification}</strong>
                     </div>
                     <div>
@@ -994,6 +1113,8 @@ function Admin() {
                       <strong>{report.reviewed_by || 'Not reviewed'}</strong>
                     </div>
                   </div>
+
+                  <RoboflowAssessment report={report} />
 
                   {report.latitude !== null && report.longitude !== null && (
                     <a
