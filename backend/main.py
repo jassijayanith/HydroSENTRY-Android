@@ -720,6 +720,7 @@ app.add_middleware(
         "http://127.0.0.1:5173",
         "http://localhost:8081",
         "http://127.0.0.1:8081",
+        "https://hydrosentry-web-git-fix-main-admin-roboflow-assessment-jassi15.vercel.app",
     ],
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "PUT"],
@@ -842,7 +843,18 @@ def list_reports(
             LIMIT ?
         """, (limit,)).fetchall()
 
-    return [dict(row) for row in results]
+    reports = []
+    for row in results:
+        report = dict(row)
+        raw_analysis = report.pop("ai_result_json", None)
+        try:
+            report["ai_analysis"] = json.loads(raw_analysis) if raw_analysis else None
+        except (TypeError, ValueError):
+            report["ai_analysis"] = None
+        report["ai_analysis_created_at"] = report.get("ai_analyzed_at")
+        reports.append(report)
+
+    return reports
 
 
 @app.get(
