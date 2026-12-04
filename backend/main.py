@@ -96,6 +96,10 @@ def initialize_database():
             "reviewed_at": "TEXT",
             "client_id": "TEXT",
             "photo_path": "TEXT",
+            "ai_status": "TEXT NOT NULL DEFAULT 'PENDING'",
+            "ai_confidence": "REAL",
+            "ai_analyzed_at": "TEXT",
+            "ai_result_json": "TEXT",
         }
 
         for column, data_type in migrations.items():
@@ -315,6 +319,9 @@ class PublicReport(BaseModel):
     ai_classification: str
     created_at: str
     photo_url: str | None = None
+    ai_status: str = "PENDING"
+    ai_confidence: float | None = None
+    ai_analyzed_at: str | None = None
 
 
 class AdminReport(PublicReport):
@@ -455,7 +462,7 @@ def get_report_by_reference(reference: str):
             SELECT reference, district, location_name,
                    latitude, longitude, location_method,
                    severity, description, verification_status,
-                   ai_classification, created_at,
+                   ai_classification, ai_status, ai_confidence, ai_analyzed_at, created_at,
                    CASE WHEN photo_path IS NOT NULL
                         THEN '/uploads/' || photo_path
                         ELSE NULL END AS photo_url
@@ -576,6 +583,91 @@ def validate_image(data: bytes, content_type: str | None):
         )
 
     return extension
+
+
+# --------------------------------------------------
+# ROBOFLOW HOSTED IMAGE REVIEW
+# --------------------------------------------------
+
+def analyse_photo_with_roboflow(image_bytes: bytes) -> dict:
+    """Run the saved HYDROSENTRY Roboflow Workflow using hosted inference."""
+    api_key = os.environ.get("ROBOFLOW_API_KEY", "").strip()
+    api_url = os.environ.get("ROBOFLOW_API_URL", "https://serverless.roboflow.com").strip().rstrip("/")
+    workspace = os.environ.get("ROBOFLOW_WORKSPACE", "").strip()
+    workflow_id = os.environ.get("ROBOFLOW_WORKFLOW_ID", "").strip()
+    if not all((api_key, workspace, workflow_id)):
+        raise RuntimeError("Roboflow is not fully configured. Check the API key, workspace and workflow ID environment variables.")
+
+    endpoint = f"{api_url}/{urllib.parse.quote(workspace, safe='')}/workflows/{urllib.parse.quote(workflow_id, safe='')}"
+    payload = {
+        "api_key": api_key,
+        "inputs": {
+            "image": {
+                "type": "base64",
+                "value": base64.b64encode(image_bytes).decode("ascii")
+            }
+        }
+    }
+    request = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        method="POST"
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=35) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(1000).decode("utf-8", errors="replace")
+        raise RuntimeError(f"Roboflow returned HTTP {exc.code}: {detail}") from exc
+    except Exception as exc:
+        raise RuntimeError(f"Roboflow request failed: {str(exc)[:300]}") from exc
+
+    candidates = []
+    def collect(value):
+        if isinstance(value, dict):
+            cls = value.get("class") or value.get("label") or value.get("class_name")
+            score = value.get("confidence", value.get("probability", value.get("score")))
+            if isinstance(cls, str) and isinstance(score, (int, float)):
+                candidates.append((cls, float(score)))
+            for child in value.values():
+                collect(child)
+        elif isinstance(value, list):
+            for child in value:
+                collect(child)
+    collect(result)
+    if not candidates:
+        return {"status": "COMPLETED", "classification": "REVIEW_REQUIRED", "confidence": None, "result": result}
+    label, score = max(candidates, key=lambda item: item[1])
+    return {
+        "status": "COMPLETED",
+        "classification": label,
+        "confidence": round(max(0.0, min(1.0, score)) * 100, 2),
+        "result": result
+    }
+
+
+def save_ai_analysis(reference: str, image_bytes: bytes) -> dict:
+    analysed_at = datetime.now(timezone.utc).isoformat()
+    try:
+        analysis = analyse_photo_with_roboflow(image_bytes)
+        with get_connection() as connection:
+            connection.execute("""
+                UPDATE reports SET ai_classification=?, ai_status=?, ai_confidence=?,
+                    ai_analyzed_at=?, ai_result_json=? WHERE reference=?
+            """, (
+                analysis["classification"], analysis["status"], analysis["confidence"],
+                analysed_at, json.dumps(analysis["result"], ensure_ascii=False)[:200000], reference
+            ))
+        return {"status": analysis["status"], "classification": analysis["classification"], "confidence": analysis["confidence"]}
+    except Exception as exc:
+        with get_connection() as connection:
+            connection.execute("""
+                UPDATE reports SET ai_classification='REVIEW_REQUIRED', ai_status='FAILED',
+                    ai_confidence=NULL, ai_analyzed_at=?, ai_result_json=? WHERE reference=?
+            """, (analysed_at, json.dumps({"error": str(exc)[:500]}), reference))
+        print(f"[HYDROSENTRY Roboflow] Analysis failed for {reference}: {str(exc)[:300]}")
+        return {"status": "FAILED", "classification": "REVIEW_REQUIRED", "confidence": None}
 
 
 # --------------------------------------------------
@@ -717,6 +809,11 @@ async def create_report_with_photo(
         )
         if not created:
             destination.unlink(missing_ok=True)
+        else:
+            # Hosted inference runs after the report is safely saved. If Roboflow
+            # is unavailable, report submission still succeeds for human review.
+            await asyncio.to_thread(save_ai_analysis, result["reference"], data)
+            result = get_report_by_reference(result["reference"])
         return result
     except Exception:
         destination.unlink(missing_ok=True)
@@ -734,7 +831,7 @@ def list_reports(
             SELECT reference, district, location_name,
                    latitude, longitude, location_method,
                    severity, description, verification_status,
-                   ai_classification, created_at,
+                   ai_classification, ai_status, ai_confidence, ai_analyzed_at, created_at,
                    CASE WHEN photo_path IS NOT NULL
                         THEN '/uploads/' || photo_path
                         ELSE NULL END AS photo_url
@@ -886,7 +983,7 @@ def admin_list_reports(
             SELECT reference, reporter_type, reporter_name, phone,
                    district, location_name, latitude, longitude,
                    location_method, severity, description,
-                   verification_status, ai_classification,
+                   verification_status, ai_classification, ai_status, ai_confidence, ai_analyzed_at,
                    created_at, review_notes, reviewed_by, reviewed_at,
                    CASE WHEN photo_path IS NOT NULL
                         THEN '/uploads/' || photo_path
