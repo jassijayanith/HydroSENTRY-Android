@@ -122,6 +122,110 @@ interface IntelligenceData {
   data_note: string;
 }
 
+type RoboflowDetection = {
+  label: string;
+  confidence: number | null;
+  box: string | null;
+};
+
+function collectRoboflowDetections(value: unknown, found: RoboflowDetection[] = []): RoboflowDetection[] {
+  if (Array.isArray(value)) {
+    value.forEach((item) => collectRoboflowDetections(item, found));
+    return found;
+  }
+  if (!value || typeof value !== 'object') return found;
+
+  const item = value as Record<string, unknown>;
+  const label = item.class ?? item.label ?? item.class_name ?? item.predicted_class;
+  const rawScore = item.confidence ?? item.probability ?? item.score;
+  if (typeof label === 'string' && label.trim()) {
+    const score = typeof rawScore === 'number'
+      ? (rawScore <= 1 ? rawScore * 100 : rawScore)
+      : null;
+    const coordinates = ['x', 'y', 'width', 'height']
+      .filter((key) => typeof item[key] === 'number')
+      .map((key) => `${key.toUpperCase()}: ${Number(item[key]).toFixed(1)}`);
+    found.push({
+      label: label.replace(/[_-]+/g, ' '),
+      confidence: score === null ? null : Math.max(0, Math.min(100, score)),
+      box: coordinates.length ? coordinates.join(' · ') : null,
+    });
+  }
+
+  Object.values(item).forEach((child) => collectRoboflowDetections(child, found));
+  return found;
+}
+
+function RoboflowAssessment({ report }: { report: Report }) {
+  const detections = collectRoboflowDetections(report.ai_analysis);
+  const classification = (report.ai_classification || 'Review required')
+    .replace(/[_-]+/g, ' ');
+  const hasAssessment = Boolean(report.ai_analysis);
+
+  return (
+    <section className="roboflow-assessment" aria-label="Roboflow AI assessment">
+      <div className="roboflow-assessment-heading">
+        <h3>AI Photo Assessment</h3>
+        {report.ai_analysis_created_at && (
+          <time dateTime={report.ai_analysis_created_at}>
+            Analysed: {new Date(report.ai_analysis_created_at).toLocaleString()}
+          </time>
+        )}
+      </div>
+      {hasAssessment ? (
+        <>
+          <div className="roboflow-summary">
+            <div>
+              <span>AI result</span>
+              <strong>{classification}</strong>
+            </div>
+            <div>
+              <span>Confidence</span>
+              <strong>{report.ai_confidence !== null
+                ? `${report.ai_confidence.toFixed(1)}%`
+                : 'Not provided'}</strong>
+            </div>
+            <div>
+              <span>Assessment status</span>
+              <strong>{report.ai_status === 'COMPLETED' ? 'Completed' : report.ai_status || 'Available'}</strong>
+            </div>
+          </div>
+          {detections.length > 0 ? (
+            <div className="roboflow-detections">
+              <h4>What the AI detected ({detections.length})</h4>
+              {detections.map((detection, index) => (
+                <div className="roboflow-detection" key={`${detection.label}-${index}`}>
+                  <div>
+                    <strong>{detection.label}</strong>
+                    {detection.box && <small>{detection.box}</small>}
+                  </div>
+                  <span>{detection.confidence !== null
+                    ? `${detection.confidence.toFixed(1)}% confidence`
+                    : 'Confidence not provided'}</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="roboflow-assessment-empty">
+              The AI assessment was saved, but this result did not include individual detection labels.
+              The overall result above is available for administrator review.
+            </p>
+          )}
+          <details className="roboflow-raw-details">
+            <summary>Technical assessment data</summary>
+            <pre>{JSON.stringify(report.ai_analysis, null, 2)}</pre>
+          </details>
+        </>
+      ) : (
+        <p className="roboflow-assessment-empty">
+          No saved AI assessment is available for this report yet.
+          Status: {report.ai_status || 'Not assessed'}.
+        </p>
+      )}
+    </section>
+  );
+}
+
 function Admin() {
   const [token, setToken] = useState(
     () => sessionStorage.getItem('floodlens_admin_token') || ''
@@ -997,27 +1101,7 @@ function Admin() {
                     </div>
                   </div>
 
-                  <section className="roboflow-assessment" aria-label="Roboflow AI assessment">
-                    <div className="roboflow-assessment-heading">
-                      <h3>Roboflow AI Assessment Report</h3>
-                      {report.ai_analysis_created_at && (
-                        <time dateTime={report.ai_analysis_created_at}>
-                          Analysed: {new Date(report.ai_analysis_created_at).toLocaleString()}
-                        </time>
-                      )}
-                    </div>
-                    {report.ai_analysis ? (
-                      <details>
-                        <summary>View assessment details</summary>
-                        <pre>{JSON.stringify(report.ai_analysis, null, 2)}</pre>
-                      </details>
-                    ) : (
-                      <p className="roboflow-assessment-empty">
-                        No saved Roboflow assessment is available for this report yet.
-                        AI status: {report.ai_status || report.ai_classification || 'Not assessed'}.
-                      </p>
-                    )}
-                  </section>
+                  <RoboflowAssessment report={report} />
 
                   {report.latitude !== null && report.longitude !== null && (
                     <a
